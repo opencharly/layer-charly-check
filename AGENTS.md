@@ -9,9 +9,9 @@ corpus from them.
 
 Canonical files:
 
-- `charly.yml` — the `charly-check:` concept candy entity plus 10 `skill:` nodes
+- `charly.yml` — the `charly-check:` concept candy entity plus 9 `skill:` nodes
   (`check`, `cdp`, `check-sway-browser-vnc`, `dbus`, `libvirt`, `record`, `spice`,
-  `vnc`, `console-automation`, `cua`), each carrying its routing metadata
+  `vnc`, `console-automation`), each carrying its routing metadata
   (`name`, `family`, `owner`, `triggers`).
 - `.agents/skills/<name>/SKILL.md` — a skill's BODY, one directory per node's
   `name:`. The file is the source of record for the prose; the node routes.
