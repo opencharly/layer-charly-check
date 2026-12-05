@@ -1,8 +1,8 @@
 distro-core:
     candy:
         description: |-
-            The core every distro must pass, as one set of checks. A distro's core check box (`check-<distro>-core`, a VM bootstrapped from that distro's own builder image) composes this candy and writes no checks of its own, so all five distros run these exact steps. The candy installs the charly toolchain as the distro's own package — in a check box, the in-development build — and one cross-distro package from the distro's repository, then proves: charly is installed and runs; it is the build under test; the package repository it came from stays configured; its welded command plugins work with no project; the distro package installed and runs; and the deployment answers on its derived publication. A core check box passes on a charly that carries opencharly/charly#1420 (a format configures a section's repositories without installing) and sdk v0.2026339.220 (a check instance keeps the build section's repositories configured and installs the build under test) — the opencharly/charly#1381 round. Without sdk v0.2026339.220 the build section's repository is not configured and `core-charly-repo-configured` fails; without #1420, pac's charly repository is also a system-upgrade source, and the deploy warns `charly: local (…) is newer than charly (…)`.
-        candy:
+            The core every distro must pass, as one set of checks. A distro's core check box (`check-<distro>-core`, a VM bootstrapped from that distro's own builder image) composes this candy and writes no checks of its own, so all five distros run these exact steps. The candy installs the charly toolchain as the distro's own package — in a check box, the in-development build — and one cross-distro package from the distro's repository, then proves: charly is installed and runs; it is the build under test; the package repository it came from stays configured; its welded command plugins work with no project; the distro package installed and runs; and the deployment answers on its derived publication. A core check box passes only on a charly whose package vocabulary configures a build-only section's repository without installing from it, and whose sdk keeps that repository configured in a check instance while it installs the build under test. Without the sdk half the build section's repository is not configured and `core-charly-repo-configured` fails; without the vocabulary half pac's charly repository is also a system-upgrade source, and the deploy warns `charly: local (…) is newer than charly (…)`.
+        require:
             - '@github.com/opencharly/layer-charly:v2026.336.1912'
         distro:
             "arch,cachyos,debian,fedora,ubuntu":
@@ -24,14 +24,14 @@ distro-core:
               context: [runtime]
               stdout: {contains: CORE-CHARLY-REPO-OK}
               command: |
-                if command -v pacman >/dev/null; then grep -qx '\[charly\]' /etc/pacman.conf && pacman -Si charly >/dev/null 2>&1 && echo CORE-CHARLY-REPO-OK;
-                elif command -v dnf >/dev/null; then test -f /etc/yum.repos.d/charly.repo && dnf -q --enable-repo=charly repoquery charly >/dev/null 2>&1 && echo CORE-CHARLY-REPO-OK;
+                if command -v pacman >/dev/null; then grep -qx '\[charly\]' /etc/pacman.conf && pacman -Si charly >/dev/null && echo CORE-CHARLY-REPO-OK;
+                elif command -v dnf >/dev/null; then test -f /etc/yum.repos.d/charly.repo && dnf -q --enable-repo=charly repoquery charly >/dev/null && echo CORE-CHARLY-REPO-OK;
                 elif command -v apt-get >/dev/null; then test -f /etc/apt/sources.list.d/charly.list && apt-cache policy charly | grep -q opencharly.github.io && echo CORE-CHARLY-REPO-OK; fi
             - check: the welded command plugins work with no project (the doctor self-test prints its summary)
               id: core-welded-commands
               context: [runtime]
               stdout: {contains: CORE-WELDED-OK}
-              command: cd /tmp && /usr/bin/charly doctor 2>/dev/null | grep -q 'Summary:' && echo CORE-WELDED-OK
+              command: cd /tmp && /usr/bin/charly doctor | grep -q 'Summary:' && echo CORE-WELDED-OK
             - check: the package from the distro's own repository is installed
               id: core-distro-package
               context: [runtime]

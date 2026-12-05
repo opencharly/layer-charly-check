@@ -162,20 +162,21 @@ reads as a satisfied one in the summary.
 ## The core check box — one per distro, composed from `distro-core`
 
 *Every distro repository has exactly one core check box, `check-<distro>-core`, and all five run the same checks: the
-`distro-core` candy in this repo (`candy/distro-core`). opencharly/opencharly#1500 is the parity requirement.*
+`distro-core` candy in this repo (`candy/distro-core`).*
 
 - **The box writes no plan of its own.** It is a `disposable: true` VM bootstrapped from the distro's own builder image.
   Its `add_candy:` is `distro-core` at its release tag, plus `plugin-deploy-vm`. The VM deploy substrate must be in the
-  box's own candy closure (opencharly/charly#1181), and its release must run the walk and the rebuild under the deploy's
-  options (opencharly/plugin-deploy-vm#49). A distro-specific check goes in another box, never in the core box.
+  box's own candy closure, and the `plugin-deploy-vm` release the box pins must run the walk and the rebuild under the
+  deploy's options. A distro-specific check goes in another box, never in the core box.
 - **A core box pins a released `distro-core` tag, never a branch or a sha.** A candy that is only on a local branch
   protects nothing: no box can compose it. Land `distro-core` first, then the boxes pin its tag (producer first).
 - **It proves the build under test, not a published charly** (D-CHK-4). `core-charly-is-the-build` compares the guest's
   `charly version` with `${CHARLY_VERSION}`, which kit's runtime resolver stamps from the dispatching binary.
-  `core-charly-repo-configured` proves the repository the build replaced is still configured. A core box passes on a
-  charly that carries opencharly/charly#1420 and sdk v0.2026339.220 (the opencharly/charly#1381 round). Without sdk
-  v0.2026339.220 the build section's repository is not configured, and `core-charly-repo-configured` fails. Without
-  #1420, pac's charly repository has no `Usage = Sync Search Install` line, and the deploy warns
+  `core-charly-repo-configured` proves the repository the build replaced is still configured. A core box passes only on a
+  charly whose package vocabulary configures a build-only section's repository without installing from it, and whose
+  sdk keeps that repository configured in a check instance while it installs the build under test. Without the sdk
+  half the build section's repository is not configured, and `core-charly-repo-configured` fails. Without the
+  vocabulary half pac's charly repository is also a system-upgrade source, and the deploy warns
   `charly: local (…) is newer than charly (…)`.
 - **A change to `distro-core` is proven where it is composed:** `charly check run check-<distro>-core` on each distro
   whose bootstrap VM builds today. This repo has no bed of its own for it.
