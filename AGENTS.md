@@ -15,6 +15,13 @@ Canonical files:
   (`name`, `family`, `owner`, `triggers`).
 - `.agents/skills/<name>/SKILL.md` — a skill's BODY, one directory per node's
   `name:`. The file is the source of record for the prose; the node routes.
+- `candy/distro-core/charly.yml` — the `distro-core` candy: the one set of checks
+  every distro's core check box (`check-<distro>-core` in each `distro-<distro>`
+  repo) composes, so all five distros run the same steps. A distro repo never
+  copies these checks; it composes this candy. Changing it changes the core gate
+  of every distro, so its C11 proof is a `check-<distro>-core` run on each distro
+  whose bootstrap VM builds today. The core box's shape and the `AGENTS.md` section
+  every distro repo carries verbatim are in the `check` skill ("The core check box").
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 - `README.md` — user overview only; never agent guidance.
 
@@ -34,9 +41,11 @@ Canonical files:
 - The merge gate is the **org-wide** `charly/pr-validator` (required check
   `validate / validate`, defined in `opencharly/.github`); this repo has no
   per-repo candy gate.
-- The candy is documentation-only: its `plan:` is a `true` no-op plus a `true`
-  `check:` that the skill entities are present and generated into the
-  marketplace. There is no live bed.
+- `charly-check` is documentation-only: its `plan:` is a `true` no-op plus a
+  `true` `check:` that the skill entities are present and generated into the
+  marketplace. It has no live bed.
+- `distro-core` has no bed here: it is proven where it is composed, by the
+  distro repos' `check-<distro>-core` boxes (`charly check run check-<distro>-core`).
 
 ## Modify this repo
 

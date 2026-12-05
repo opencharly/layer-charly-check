@@ -1,3 +1,8 @@
+# The shared distro-core check candy lives in candy/distro-core (one candy per directory);
+# discover it so `charly box validate` here checks it with the rest of the repo.
+discover:
+    - path: candy
+      recursive: true
 charly-check:
     candy:
         description: |-
