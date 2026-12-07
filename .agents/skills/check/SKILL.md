@@ -163,10 +163,9 @@ reads as a satisfied one in the summary.
 
 **A step's evidence is what the run LEAVES BEHIND — a marker file it wrote, the JSON of a lowered
 file, the recorded exit of the process it started — never a CLI status line it printed.** Under
-contention a front-end can lose its own stdout while the work still ran (measured on
-plugin-lobster's engine bed: a `pipeline run --mode tool` status line empty in 2 of 8 runs under
-load, 0 of 20 alone), and the engine answers a step error with a nil Go error, so the CLI exits 0
-either way. A step that greps the status line flakes where the artifact does not, and it passes
+contention a front-end can lose its own stdout while the work still ran — a
+`pipeline run --mode tool` status line is not guaranteed under load — and the engine answers a
+step error with a nil Go error, so the CLI exits 0 either way. A step that greps the status line flakes where the artifact does not, and it passes
 where the artifact is absent.
 
 **Two bounds a bed can assert, and one it cannot.**
@@ -174,11 +173,10 @@ where the artifact is absent.
   marker is written, the lowered file carries the key the front-end under test writes.
 - A deterministic bound over a fan-out is checkable: every item visited exactly once with its own
   binding, the pool never wider than `concurrency:`, one failed lane halting the next stage.
-- A wall-clock peak of parallel overlap is NOT, when the work items serialize below the bed
-  (measured: `charly task` sub-steps hold one host cache lock, so `S a/E a/S b/E b` interleaves
-  non-deterministically and a `peak == width` lower bound passes or fails by luck). Assert the
-  upper bound and the once-per-item set; a timing peek that depends on the host's scheduler is a
-  flake, not a proof.
+- A wall-clock peak of parallel overlap is NOT, when the work items serialize below the bed:
+  `charly task` sub-steps hold one host cache lock, so the interleaving is non-deterministic and a
+  `peak == width` lower bound passes or fails by luck. Assert the upper bound and the
+  once-per-item set; a timing peek that depends on the host's scheduler is a flake, not a proof.
 
 ## The core check box — one per distro, composed from `distro-core`
 
