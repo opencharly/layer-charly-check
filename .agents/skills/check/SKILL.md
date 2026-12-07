@@ -159,6 +159,27 @@ reads as a satisfied one in the summary.
   0 skipped` is the line to look for; a bed that reports skips has not proven what you are claiming it proved.
 - **when a variable genuinely is needed, use the bed's declared `var:` mechanism** so the value is resolvable at the
   point the step runs.
+## Assert the artifact, not the status line — and what a bed cannot observe
+
+**A step's evidence is what the run LEAVES BEHIND — a marker file it wrote, the JSON of a lowered
+file, the recorded exit of the process it started — never a CLI status line it printed.** Under
+contention a front-end can lose its own stdout while the work still ran (measured on
+plugin-lobster's engine bed: a `pipeline run --mode tool` status line empty in 2 of 8 runs under
+load, 0 of 20 alone), and the engine answers a step error with a nil Go error, so the CLI exits 0
+either way. A step that greps the status line flakes where the artifact does not, and it passes
+where the artifact is absent.
+
+**Two bounds a bed can assert, and one it cannot.**
+- A property of the artifact is checkable: the gate paused (its `pending.json` exists), the answer
+  marker is written, the lowered file carries the key the front-end under test writes.
+- A deterministic bound over a fan-out is checkable: every item visited exactly once with its own
+  binding, the pool never wider than `concurrency:`, one failed lane halting the next stage.
+- A wall-clock peak of parallel overlap is NOT, when the work items serialize below the bed
+  (measured: `charly task` sub-steps hold one host cache lock, so `S a/E a/S b/E b` interleaves
+  non-deterministically and a `peak == width` lower bound passes or fails by luck). Assert the
+  upper bound and the once-per-item set; a timing peek that depends on the host's scheduler is a
+  flake, not a proof.
+
 ## The core check box — one per distro, composed from `distro-core`
 
 *Every distro repository has exactly one core check box, `check-<distro>-core`, and all five run the same checks: the
