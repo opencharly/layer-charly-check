@@ -128,7 +128,7 @@ feature run`. A candy MUST ship a non-empty `description:`; its `check:` steps a
 its acceptance when it declares them — a `check:` step is optional, and no loader,
 validator or build rejects a candy for having none (D-VAL-1); a candy without checks
 is proven by the checks of the stacks that compose it. The live agent grader stays
-opt-in. Full detail: `references/authoring-gotchas.md`.
+opt-in.
 
 ## The three-step bed shape — a gate that can FAIL without the change
 
