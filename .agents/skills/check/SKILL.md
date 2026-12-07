@@ -124,9 +124,11 @@ Author that in the bed's OWN `check:` step with `context: [runtime]`:
 Agent Driven Evaluation (ADE) runs an entity's own baked plan as acceptance
 tests: a `check:` step's inline verb is graded deterministically, while an
 `agent-check:` step (prose only) is graded by an AI agent via `charly box/check
-feature run`. Every candy MUST ship a non-empty `description:` + at least one
-deterministic `check:` step (`charly box validate` enforces it); the live agent
-grader stays opt-in. Full detail: `references/authoring-gotchas.md`.
+feature run`. A candy MUST ship a non-empty `description:`; its `check:` steps are
+its acceptance when it declares them — a `check:` step is optional, and no loader,
+validator or build rejects a candy for having none (D-VAL-1); a candy without checks
+is proven by the checks of the stacks that compose it. The live agent grader stays
+opt-in.
 
 ## The three-step bed shape — a gate that can FAIL without the change
 
