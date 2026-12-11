@@ -8,13 +8,6 @@ description: Every `charly check` mode, candy or box plan authoring, disposable 
 
 # Check — unified declarative + AI-iteration evaluation
 
-## Bed & entity naming — dot-free, always
-
-Deploy-tree keys and entity names must be DOT-FREE: an entity named
-`check-mise-26.04` breaks the deploy-tree keying (the dot reads as a
-namespace separator) — keep dots out of every `check-*` entity name
-(e.g. `check-mise-ubuntu-2604`, not `…-26.04`).
-
 ## Overview
 
 `charly` ships a goss-inspired declarative testing framework built into the
@@ -70,179 +63,6 @@ step that needs a session an earlier `run:` step creates fails.
 the candies, those the bed adds with `add_candy:` included, stay skipped: the build and the deploy applied that install
 timeline. Never substitute `charly check live` for the gate against a still-up deployment.
 
-### Host orchestration in a bed — the bed's own `run:` step
-
-A bed that mutates the HOST (builds a VM, bakes a disk, pushes an image) authors that as its OWN `run:` step with
-`context: [runtime]`, and a `check:` step asserts what it left behind:
-
-- **The live stage runs it, `deploy add` does not**, and `charly check live` skips it.
-- **`${CHARLY_BIN}` is the active binary** in the step, so it drives the build under test, not a PATH selection.
-
-  ```yaml
-  # a host: local bed whose run: step drives the host through the active binary
-  my-produce-bed:
-      local:
-          from: my-app
-          host: local
-          disposable: true
-          plan:
-              - run: build and bake a VM and push its containerDisk
-                id: produce
-                context: [runtime]
-                timeout: 3600s   # REQUIRED for a long step (see below)
-                command:
-                    command: |
-                        set -eu
-                        ${CHARLY_BIN} vm create my-base-vm --domain my-produce
-                        ${CHARLY_BIN} vm bake my-base-vm --from-snapshot golden --domain my-produce --container-disk --push localhost:5099/img:1
-                    in_container: false
-  ```
-
-- **`timeout:` is MANDATORY for any step longer than the never-hang ceiling
-  (~120s).** A host-orchestration step (a VM build/bake) far exceeds it; without
-  an explicit `timeout:` the probe is killed mid-run (`probe killed by never-hang
-  ceiling`) and the bed fails. Set it generously (e.g. `3600s`).
-- **A bed with a fresh-rebuild re-verify runs the step again** (`check-live-rebuild`), so it MUST be idempotent
-  (reuse a running registry, capture a golden only once, tolerate a pre-existing domain). Guard each sub-action on its
-  own precondition.
-- **`timeout:` is a hard CAP; `eventually:` is the RETRY MATCHER — a probe that must POLL needs the
-  second, and the first alone turns a slow service into a "defect".** Measured on the Strata family's
-  GPU bed (`opencharly/opencharly#1174`): a single-shot `/health` probe against a server whose first
-  start legitimately takes minutes failed with `connection reset` — and the CHECK was the defect, not
-  the server, because that same server's projection needed 20 attempts over 4m55s on a cold volume and
-  5 over 1m1.7s on a warm one. `eventually: "1800s"` + `retry_interval: "15s"` makes it poll; keep the
-  `timeout:` ABOVE the `eventually:` window so the cap never cuts the poll short. **Any runtime probe
-  into a service with a start-up cost is a poll by nature** — a check that fails for being EARLY
-  teaches operators to ignore the gate, which is worse than no check.
-- **Read `summary.yml` with its two denominators straight, and say which one a paste is.** The bed's
-  heading (`PASS (steps=16, skipped_checks=12)`) counts PHASES and DECLARED CHECK IDs that did not run
-  across the whole run, while a phase's own report (`45 steps: 35 passed, 0 failed, 10 skipped`) counts
-  THAT PHASE's steps and skipped STEPS. Measured on the same bed: 16 phases, 12 unrun declared checks
-  (8 runtime-context checks skipped in `check-image` plus a composed candy's `agent-check` in each of
-  four live phases), and, inside `check-live` alone, 45 steps of which 10 skipped. The two do not add
-  up and are not meant to — pasting them as one witness is what gets a body blocked. A skipped STEP
-  and an unrun declared CHECK are different counters.
-- **Destroy only a `disposable: true` DEPLOY's domain.** Key the created/destroyed
-  VMs to a per-run `vm:` deploy (`--domain my-produce`) declared `disposable:
-  true` — never the shared `kind: vm` entity. See `/charly-vm:vm` "Disposability".
-
-Agent Driven Evaluation (ADE) runs an entity's own baked plan as acceptance
-tests: a `check:` step's inline verb is graded deterministically, while an
-`agent-check:` step (prose only) is graded by an AI agent via `charly box/check
-feature run`. A candy MUST ship a non-empty `description:`; its `check:` steps are
-its acceptance when it declares them — a `check:` step is optional, and no loader,
-validator or build rejects a candy for having none (D-VAL-1); a candy without checks
-is proven by the checks of the stacks that compose it. The live agent grader stays
-opt-in.
-
-## The three-step bed shape — a gate that can FAIL without the change
-
-*This is the shape every `check:` bed the R10 gate selects should have, and the one this org's best beds use.*
-
-**A bed that only inspects the FINAL state cannot tell "my change worked" from "something else made it true" — and
-cannot fail without the change, which is R7's real test.** The shape that can:
-
-1. **ASSERT THE ABSENCE — before the change.** *Probe the thing your change will produce, and assert it is NOT there
-   yet: `nothing-served-before-the-delivery`. If the probe already succeeds on the un-changed tree, the bed proves
-   nothing about your change.*
-2. **PERFORM THE CHANGE.** *The `run:` step, or the deploy the bed exists to exercise.*
-3. **ASSERT THE PRESENCE — after it, in terms ONLY the change could produce.** *`delivers-the-built-tree`,
-   `venue-serves-the-delivered-word`.* **The assertion must be specific enough that a coincidence does not satisfy it.**
-
-**A working example in this org:** `spec#245`'s `check-spec-delivery` bed, whose three steps are named exactly along this
-shape. *Six PRs in one leg failed by omitting step 1.* **If you cannot write step 1, you have not decided what your change
-produces — which is worth knowing before the gate runs, not after.**
-
-## The uppercase-token trap — a step that SKIPS is not a step that PASSES
-
-**A step's body is scanned for variables INCLUDING ITS COMMENTS, and an unresolvable UPPER-CASE token makes the step
-SKIP rather than fail.** This is the single most expensive authoring trap in the check system, because a skipped step
-reads as a satisfied one in the summary.
-
-**So:**
-- **do not put an upper-case `${...}`-looking token in a step's body or in a comment inside it**, even to explain
-  something. *A comment is scanned.*
-- **verify the step table says `PASS`, not `SKIP`**, after a run that you are quoting as evidence. `2 steps: 2 passed,
-  0 skipped` is the line to look for; a bed that reports skips has not proven what you are claiming it proved.
-- **when a variable genuinely is needed, use the bed's declared `var:` mechanism** so the value is resolvable at the
-  point the step runs.
-## Assert the artifact, not the status line — and what a bed cannot observe
-
-**A step's evidence is what the run LEAVES BEHIND — a marker file it wrote, the JSON of a lowered
-file, the recorded exit of the process it started — never a CLI status line it printed.** Under
-contention a front-end can lose its own stdout while the work still ran — a
-`pipeline run --mode tool` status line is not guaranteed under load — and the engine answers a
-step error with a nil Go error, so the CLI exits 0 either way. A step that greps the status line flakes where the artifact does not, and it passes
-where the artifact is absent.
-
-**Two bounds a bed can assert, and one it cannot.**
-- A property of the artifact is checkable: the gate paused (its `pending.json` exists), the answer
-  marker is written, the lowered file carries the key the front-end under test writes.
-- A deterministic bound over a fan-out is checkable: every item visited exactly once with its own
-  binding, the pool never wider than `concurrency:`, one failed lane halting the next stage.
-- A wall-clock peak of parallel overlap is NOT, when the work items serialize below the bed:
-  `charly task` sub-steps hold one host cache lock, so the interleaving is non-deterministic and a
-  `peak == width` lower bound passes or fails by luck. Assert the upper bound and the
-  once-per-item set; a timing peek that depends on the host's scheduler is a flake, not a proof.
-
-## The core check box — one per distro, composed from `distro-core`
-
-*Every distro repository has exactly one core check box, `check-<distro>-core`, and all five run the same checks: the
-`distro-core` candy in this repo (`candy/distro-core`). These boxes are hand-written beds, the shape §16.7 retires
-(its checks belong on `distro-core`'s `on:`). They are the distro gate that runs; no other hand-written bed is added.*
-
-- **The box writes no plan of its own.** It is a `disposable: true` VM built from the distro's VM recipe.
-  Its `add_candy:` is `distro-core` at its release tag, plus `plugin-deploy-vm`. The VM deploy substrate must be in the
-  box's own candy closure, and the `plugin-deploy-vm` release the box pins must run the walk and the rebuild under the
-  deploy's options. A distro-specific check goes in another box, never in the core box.
-- **A core box pins a released `distro-core` tag, never a branch or a sha.** A candy that is only on a local branch
-  protects nothing: no box can compose it. Land `distro-core` first, then the boxes pin its tag (producer first).
-- **It proves the build under test, not a published charly** (D-CHK-4). `core-charly-is-the-build` compares the guest's
-  `charly version` with `${CHARLY_VERSION}`, which kit's runtime resolver stamps from the dispatching binary.
-  `core-charly-repo-configured` proves the repository the build replaced is still configured. A core box passes only on a
-  charly whose package vocabulary configures a build-only section's repository without installing from it, and whose
-  sdk keeps that repository configured in a check instance while it installs the build under test. Without the sdk
-  half the build section's repository is not configured, and `core-charly-repo-configured` fails. Without the
-  vocabulary half pac's charly repository is also a system-upgrade source, and the deploy warns
-  `charly: local (…) is newer than charly (…)`.
-- **A change to `distro-core` is proven where it is composed:** `charly check run check-<distro>-core` on each distro
-  whose VM recipe builds today. This repo has no bed of its own for it.
-- **Every distro repo's `AGENTS.md` carries this section verbatim, with `<distro>` replaced by the distro's name**
-  (`check-arch-core` in a name, `Arch` in prose), so all five state the same gate and each names its own box:
-
-```markdown
-## The core check box
-
-`check-<distro>-core` is this repository's one core check box. Every distro repository has
-exactly one, under the same name pattern (`check-arch-core`, `check-cachyos-core`,
-`check-debian-core`, `check-fedora-core`, `check-ubuntu-core`), and all five run the same
-checks: none of them writes a check of its own — each composes the shared `distro-core` candy
-(opencharly/layer-charly-check, `candy/distro-core`), and the checks are that candy's.
-
-Run it with:
-
-    charly check run check-<distro>-core
-
-It is the required C11 gate for every runtime change to this repository — a box, a candy, a VM,
-a builder, a package or a `default:` value. A change that touches only prose runs the
-documentation-only change class instead (`/charly-check:check`, "the R10 gate by change class").
-
-The box's VM is built from <distro>'s VM recipe, so a run first proves that the recipe builds
-and boots. On that fresh disposable VM it then proves:
-
-1. charly is installed as <distro>'s own package and `/usr/bin/charly` runs;
-2. the installed charly is the build under test (`charly version` equals the build's own);
-3. the charly package repository stays configured (the build replaced only the package);
-4. the welded command plugins work with no project (`charly doctor` prints its summary);
-5. a package from <distro>'s own repository installs and runs;
-6. the deployment answers on its derived publication, never on a fixed port;
-7. after the fresh `charly update` rebuild, checks 1–6 pass again.
-
-Every other check box in this repository proves something specific to <distro>. Those boxes are
-extras: run the one whose surface a change touches, in addition to `check-<distro>-core`, never
-instead of it.
-```
-
 ## Quick Reference
 
 | Action | Command | Description |
@@ -267,6 +87,8 @@ Detail lives in sibling `references/*.md` files, loaded on demand:
 | Deterministic verb catalog | `references/verb-catalog.md` | The `plan:` authoring model, the file/package/service/port/process/command/http/... verb catalog, shared modifiers, matcher forms, verb routing (executor selection), runtime variables, `charly.yml` overlay rules |
 | Live-container probe verbs | `references/live-probe-verbs.md` | The out-of-process `cdp`/`wl`/`dbus`/`vnc`/`mcp` verbs — method allowlists, worked examples, artifact-validation modifiers |
 | Authoring gotchas, ADE, AI harness | `references/authoring-gotchas.md` | Agent Driven Evaluation (the six-stage loop, the agent-grader contract), the 12 numbered authoring gotchas, the AI-iteration harness pgrep-deadlock defense |
+| Authoring a bed check | `references/bed-authoring.md` | **Load before writing a `check:` or `run:` step.** Host orchestration as a `run:` step, step timeouts and polling, reading `summary.yml`, naming, the three-step shape, the upper-case-token trap, artifact assertions |
+| The core check box | `references/core-check-box.md` | **Load before touching a core check box or `distro-core`.** The one `check-<distro>-core` box per distro, `distro-core`, and the `AGENTS.md` section each distro repo carries |
 | Cross-deployment probing | `references/cross-deployment-probing.md` | Image preflight (host-target runs), venue-from-position members, `${HOST:...}` addressing, the pod→pod and host→pod/VM worked examples |
 
 ## Related skills

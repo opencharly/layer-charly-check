@@ -21,8 +21,8 @@ Canonical files:
   copies these checks; it composes this candy. Changing it changes the core gate
   of every distro, so its C11 proof is a `check-<distro>-core` run on each distro
   whose VM recipe builds today. The core box's shape and the `AGENTS.md` section
-  every distro repo carries verbatim, with its own name, are in the `check` skill
-  ("The core check box").
+  every distro repo carries verbatim, with its own name, are in the `check` skill's
+  `core-check-box` reference ("The core check box").
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 - `README.md` — user overview only; never agent guidance.
 
