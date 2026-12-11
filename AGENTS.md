@@ -14,7 +14,7 @@ Canonical files:
   `vnc`, `console-automation`), each carrying its routing metadata
   (`name`, `family`, `owner`, `triggers`).
 - `.agents/skills/<name>/SKILL.md` — a skill's BODY, one directory per node's
-  `name:`. The file is the source of record for the prose; the node routes.
+  `name:`, with its `references/` beside it. The files are the source of record for the prose; the node routes.
 - `candy/distro-core/charly.yml` — the `distro-core` candy: the one set of checks
   every distro's core check box (`check-<distro>-core` in each `distro-<distro>`
   repo) composes, so all five distros run the same steps. A distro repo never

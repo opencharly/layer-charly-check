@@ -1,0 +1,186 @@
+# Verb catalog
+
+Load for the verbs, modifiers, matchers, executors and runtime variables a step can use.
+
+### Verb catalog (goss-parity feature set)
+
+Every verb-exclusive attribute below lives inside the verb's input map
+(`file: {file: /x, exists: true}`), validated by the plugin's own served CUE
+schema; a scalar value is the verb's primary-field shorthand (`file: /x`,
+`command: id`, `cdp: status`, …). The shared step modifiers and the
+`stdout`/`stderr`/`exit_status` matchers stay step-level siblings.
+
+| Verb | Input attributes (inside the verb map) | Notes |
+|------|---------------------|-------|
+| `file` | `file` (primary), `exists`, `mode`, `owner`, `group_of`, `filetype`, `contains`, `sha256` | `group_of` (not `group`) — `group` is a reserved kind word, so the owning-group attribute is spelled `group_of` (the getent-group probe verb is `unix_group`) |
+| `package` | `package` (primary), `installed`, `version`, `package_map` | Tries rpm / dpkg / pacman — exact match on installed name (see `references/authoring-gotchas.md` #8) |
+| `service` | `service` (primary), `running`, `enabled` | Supervisord first, then systemd |
+| `port` | `port` (primary), `listening`, `ip`, `reachable` | `listening` needs `ss`/`netstat` inside the container — absent from minimal images |
+| `process` | `process` (primary), `running` | Needs `pgrep` — absent from minimal images |
+| `command` | `command` (primary), `in_container` | Default runs via `podman exec`; set `in_container: false` to run from host. Assert via the shared `exit_status`/`stdout`/`stderr` step matchers |
+| `http` | `http` (primary URL), `status` (int, single value), `body`, `headers`, `method`, `request_body`, `allow_insecure`, `no_follow_redirects`, `ca_file`, `timeout` | Host-side under `charly check live`; curl-in-container under `charly check box` |
+| `dns` | `dns` (primary), `resolvable`, `addrs`, `server` | Host resolver for `charly check live`; `getent hosts` for `charly check box` |
+| `user` | `user` (primary), `uid`, `gid`, `home`, `shell` | `getent passwd` |
+| `unix_group` | `unix_group` (primary), `gid`, `groups` | `getent group` |
+| `interface` | `interface` (primary), `mtu`, `addrs` | `ip -o addr show` |
+| `kernel-param` | `kernel-param` (primary), `value` (scalar or matcher) | `sysctl -n` |
+| `mount` | `mount` (primary), `mount_source`, `filesystem`, `opts` | `findmnt` |
+| `addr` | `addr` (primary), `reachable`, `timeout` | Pure Go-native `net.DialTimeout` for `charly check live`; `nc` for `charly check box` |
+| `matching` | `matching` (primary), `contains` | Pure in-process value matching — no target probe |
+| `cdp` | `method` (primary: status/list/eval/text/html/url/axtree/screenshot/open/click/type/raw/wait/coords + spa-*) + method-specific fields (`tab`, `expression`, `url`, `selector`, `text`, `artifact`, `x`, `y`, `http_method` for `raw`) + `artifact_min_bytes` | Deploy-context only. Dispatches out-of-process via `candy/plugin-cdp` (no host subcommand). See `references/live-probe-verbs.md`. |
+| `wl` | `method` (primary: screenshot/status/click/type/key/key-combo/mouse/scroll/drag/clipboard/toplevel/windows/focus/close/geometry/xprop/atspi/exec/resolution + overlay-*/sway-*) + method-specific fields (`x`, `y`, `text`, `key`, `combo`, `target`, `action`, `command`, `artifact`) | Deploy-context only. Dispatches out-of-process via `candy/plugin-wl` (no host subcommand; includes the `sway-*` and `overlay-*` nested methods). See `references/live-probe-verbs.md`. |
+| `dbus` | `method` (primary: list/call/introspect/notify) + method-specific fields (`dest`, `path`, `member` — the fully-qualified interface.Method a `call` invokes, `arg`, `text`) | Deploy-context only. Dispatches out-of-process via `candy/plugin-dbus` (no host subcommand); EXEC-based, driving the venue's session bus with `gdbus`. |
+| `vnc` | `method` (primary: status/screenshot/click/mouse/type/key/rfb/passwd) + method-specific fields (`x`, `y`, `text`, `key`, `artifact`) | Deploy-context only. Dispatches out-of-process via `candy/plugin-vnc` (no host subcommand); the host pre-resolves the RFB endpoint for pod AND vm targets. See `references/live-probe-verbs.md`. |
+| `mcp` | `method` (primary: ping/servers/list-tools/list-resources/list-prompts/call/read) + method-specific fields (`tool`, `uri`, `input`, `mcp_name`) | Deploy-context only. Speaks `github.com/modelcontextprotocol/go-sdk` to any `mcp_provide` endpoint. See `references/live-probe-verbs.md` "Method allowlist — mcp". |
+
+> **A step verb (or Op modifier) must never be spelled like a reserved kind word.** Kinds (`candy`, `pod`, `vm`, `kubernetes`, `local`, `group`, …) live only at a config edge — the opening discriminator of a top-level node or a tree-child node — never as a key in the middle of a step. A new probe verb that would collide with a kind word must pick a non-colliding spelling (the probe verbs are spelled `kube` and `unix_group` for this reason). This is machine-enforced by `spec/spec` `TestNoKindWordAsStepVerb` + `TestNoKindWordAsOpModifier` — adding a colliding verb fails the build.
+
+### Shared modifiers
+
+| Field | Purpose |
+|-------|---------|
+| `id` | Optional stable identifier. Enables `charly.yml` to override by `id`. Unique per section per image. |
+| `description` | Human-readable label for reports. |
+| `skip: true` | Always skip this check (reported but doesn't fail the run). |
+| `exclude_distro: [<tag>, ...]` | Skip the check when any of the image's `distro:` tags matches an entry. Use for probes that only apply on some distros (e.g. `file: /usr/bin/fastfetch` is valid on Fedora/Arch/Debian but fastfetch is dropped from Ubuntu 24.04's noble main). Matched against the image's full distro list (`["ubuntu:24.04", "ubuntu", "debian"]`), so either `ubuntu:24.04` or `ubuntu` matches. See `charly/checkspec.go:Op.ExcludeDistros` and `charly/checkrun.go:runOne`. |
+| `timeout: "5s"` | Per-check timeout (http, addr). |
+| `context: [build\|deploy\|runtime]` | Which contexts the step runs in (a list). **The check engine activates exactly two of them**: `build` under `charly check box`, `runtime` under `charly check live` (`sdk/checkkit/checkkit.go:37`; `sdk/kit/runner.go:225`). An unscoped step with a plugin-envelope verb runs in BOTH. `deploy` is **not** a mode any check runner has: on a `check:`/`agent-check:` step it is a no-op in both modes (the step is skipped, so a plan relying on it asserts nothing); it keeps its meaning on a `run:` step, where it names the install timeline. Use `[runtime]` for a live-only assertion and `[build]` for a build-artifact assertion. |
+| `eventually: "30s"` | POLL until the check passes, re-running it every `retry_interval` until this deadline. The FIRST pass wins and returns immediately; on failure the LAST attempt is reported, annotated `(after N attempts over D)`. Absent means the check runs exactly once. |
+| `retry_interval: "2s"` | Poll interval for `eventually:`. Default 1s. Clamped if it exceeds the deadline. |
+
+#### `exclude_distro:` worked example
+
+```yaml
+plan:
+    - check: the fastfetch binary is installed (skipped on Ubuntu)
+      id: fastfetch-binary
+      exclude_distro:
+          - ubuntu
+      file:
+          file: /usr/bin/fastfetch
+          exists: true
+```
+
+On `ghcr.io/opencharly/ubuntu-coder:latest` this reports `skipped (excluded on distro "ubuntu")` instead of `failed`. On any other image it runs normally. Prefer this over dropping the test entirely — it keeps the guard in place for Fedora/Arch/Debian and documents why Ubuntu is special.
+
+**Compared to `package_map:`** — `package_map:` changes what the test *probes for* per distro (same semantic, different package name). `exclude_distro:` skips the check entirely — use it when the functionality genuinely doesn't exist on a given distro.
+
+### Matcher forms
+
+Any `MatcherList` attribute (`stdout`, `stderr`, `body`, `headers`,
+`contains`, `opts`, `value`) accepts three shapes — picked by yaml.v3
+at parse time:
+
+```yaml
+stdout: PONG                         # scalar  → [{equals: PONG}]
+stdout: [PONG, READY]                # list    → [{equals: PONG}, {equals: READY}]
+stdout:
+  - equals: PONG                     # operator map
+  - contains: ["ready", "ok"]
+  - matches: "^[A-Z]+$"
+  - not_contains: "error"
+```
+
+Supported operators: `equals`, `not_equals`, `contains`, `not_contains`,
+`matches`, `not_matches`, plus `lt`/`le`/`gt`/`ge` (numeric, added as
+verbs need them).
+
+**`status:` is not a MatcherList** — it's a plain `int` on the `http`
+verb. One code per test. See `references/authoring-gotchas.md` #2.
+
+## Three levels, three sections
+
+| Section | Authored in | When it runs |
+|---------|-------------|--------------|
+| `candy` | `plan:` steps in the candy body, `candy/<name>/charly.yml` (build context) | `charly check box` + `charly check live` |
+| `box` | `plan:` steps in the box body, `charly.yml` (build context) | `charly check box` + `charly check live` |
+| `deploy` | a `plan:` step in the deployment node's own `plan:` (a local `charly.yml` overlay step), or a step authored `context: [runtime]` | `charly check live <name>` only (these steps need a running deployment with port mappings, volumes, and resolved runtime variables). **Not** a step scoped `context: [deploy]`: the engine activates `build` (box mode) and `runtime` (live mode) only, so a `check:` step carrying `[deploy]` is skipped in both modes and asserts nothing |
+
+The `ai.opencharly.description` label carries the collected plan steps from all three
+sections with `origin:` annotations (`candy:<name>`, `box:<name>`, `deploy-default`,
+`deploy-local`). `CollectDescriptions` walks the base-image chain with a
+visited-image guard: cycles are reported by `validateBoxDAG` at validate
+time, but the collector itself terminates cleanly even if called on a
+pathological config.
+
+## Verb routing (which executor runs each check)
+
+Every verb dispatches through one of two executors depending on the run
+mode — this is what makes the same plan work both against a
+disposable container (`charly check box`) and a running service (`charly check live`):
+
+| Verb + attributes | Under `charly check live` (running service) | Under `charly check box` (disposable) |
+|-------------------|-----------------------------------|------------------------------------|
+| file, package, service, process, user, unix_group, interface, kernel-param, mount | `ContainerExecutor` (`podman exec`) | `ImageExecutor` (`podman run --rm`) |
+| port with `listening` | `ContainerExecutor` (`ss`/`netstat` inside) | `ImageExecutor` |
+| port with `reachable` | Host-side `net.DialTimeout` | Skipped (no host port binding on a disposable run) |
+| command (`in_container: true`, default) | `ContainerExecutor` | `ImageExecutor` |
+| command (`in_container: false`) | Host-side `exec.Command` | Skipped |
+| http, dns, addr | Host-side (from the `charly` process) | In-container `curl` / `getent hosts` / `nc` |
+| matching | In-process matcher check | Same |
+
+The routing table lives in `charly/checkrun.go` (`runOne` switch) and
+`charly/checkrun_charly_verbs.go`. When a check is unroutable (e.g. `port:
+reachable` under `charly check box`), the runner reports it as **skipped**
+with a reason rather than failing the run.
+
+### in-venue `command:` runs as its `run_as`
+
+A `command:` step that declares `run_as` runs in the venue as that identity. The
+executor's capture leg runs as the venue's connecting user and never escalates, so
+the verb does it: `run_as: root` (or `0`) runs the script through `sudo -n sh -c`
+unless the session is already uid 0, and a named user runs it through
+`sudo -n -u <user> sh -c` unless the session already is that user. An unset
+`run_as` or `${USER}` runs as the connecting user (the image user). On a VM or SSH
+venue a `run_as: root` step therefore really runs as root. On a venue with no way
+to escalate (a rootless pod without `sudo`), the step fails rather than running
+unprivileged. That matters because a privileged command run unprivileged can
+"pass" having done nothing: `sysctl -p` prints `permission denied … ignoring` and
+exits 0. Host-side (`in_container: false`) and `background:` commands run as the
+charly process.
+
+### in-container `command:` stdin is guarded
+
+An in-container `command:` script (`in_container: true`, the default) is
+delivered to the pod shell over a stdin heredoc (`NestedExecutor.wrapWithJump`,
+"stdin-attached exec"). The runner wraps every such script in
+`{ <script>; } </dev/null` (`wrapContainerCommand`, `charly/checkrun.go`) so a
+subcommand that reads stdin — `ssh`, `read`, `cat` — cannot consume
+the rest of the heredoc (the not-yet-run script lines, which would otherwise
+truncate the check to its first command). Authors write plain multi-line
+scripts; no per-call-site `</dev/null` is needed. Host-side `command:`
+(`in_container: false`) runs via `sh -c` argv and is unaffected.
+
+## Runtime variables
+
+`charly check live` resolves these via `podman inspect` on the running container
+before any check executes. `${NAME:arg}` is parameterized form.
+
+| Variable | Source | Context |
+|----------|--------|-------|
+| `${USER}`, `${HOME}`, `${UID}`, `${GID}` | Image metadata (OCI labels) | build + deploy |
+| `${IMAGE}` | Image metadata | build + deploy |
+| `${DNS}`, `${ACME_EMAIL}` | Image metadata + charly.yml overlay | build + deploy |
+| `${INSTANCE}` | `--instance` flag / charly.yml key | deploy |
+| `${CONTAINER_NAME}`, `${CONTAINER_IP}` | `podman inspect` | deploy |
+| `${HOST_PORT:N}` | Port mapping for container port N | deploy |
+| `${VOLUME_PATH:name}` | Host path backing the named volume (bind source, encrypted mount, or `_data` dir) | deploy |
+| `${VOLUME_CONTAINER_PATH:name}` | In-container mount path for a volume | deploy |
+| `${ENV_NAME}` | Effective env var value on the running container | deploy |
+| `${HOST:member}` | A separate member's container DNS name on the shared `charly` net (`charly-<member>`); no `:<port>` segment → container DNS; cross-member addressing (see `references/cross-deployment-probing.md`) | deploy |
+| `${HOST:member:port}` | A host-reachable `127.0.0.1:NNNN` for a separate member's `port` (published port / VM ssh-forward); the `:<port>` segment selects host-vantage cross-member addressing | deploy |
+
+For VM venues the `${HOST_PORT:<guest>}` grammar is threaded too: every
+endpoint the VM provides (its `provide: {endpoint: …}`, plus the guest's
+`ssh`) and publishes resolves as `HOST_PORT:<guest port>`, valued with the
+realized host port from the deployment's `publication` record in state
+(D-PUB-3; sdk `deploykit.PublishedGuestPorts`, plugin-check
+`mergeVmForwardedHostPortVars`). A deploy-scope `addr:`
+`127.0.0.1:${HOST_PORT:<guest>}` therefore reaches the guest service on
+VM beds just as on pod beds.
+
+Build-context steps may not reference deploy-context variables — the
+validator flags this at `charly box validate` time.
+
+**No bash-style defaults**: `${VAR:-fallback}` is unsupported (see
+`references/authoring-gotchas.md` #7). Plain `${VAR}` only.
