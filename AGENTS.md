@@ -14,15 +14,15 @@ Canonical files:
   `vnc`, `console-automation`), each carrying its routing metadata
   (`name`, `family`, `owner`, `triggers`).
 - `.agents/skills/<name>/SKILL.md` — a skill's BODY, one directory per node's
-  `name:`. The file is the source of record for the prose; the node routes.
+  `name:`, with its `references/` beside it. The files are the source of record for the prose; the node routes.
 - `candy/distro-core/charly.yml` — the `distro-core` candy: the one set of checks
   every distro's core check box (`check-<distro>-core` in each `distro-<distro>`
   repo) composes, so all five distros run the same steps. A distro repo never
   copies these checks; it composes this candy. Changing it changes the core gate
   of every distro, so its C11 proof is a `check-<distro>-core` run on each distro
   whose VM recipe builds today. The core box's shape and the `AGENTS.md` section
-  every distro repo carries verbatim, with its own name, are in the `check` skill
-  ("The core check box").
+  every distro repo carries verbatim, with its own name, are in the `check` skill's
+  `core-check-box` reference ("The core check box").
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 - `README.md` — user overview only; never agent guidance.
 

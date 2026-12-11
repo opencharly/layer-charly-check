@@ -1,0 +1,168 @@
+# Live-container probe verbs — cdp, wl, dbus, vnc
+
+The deploy-context-only probe verbs that dispatch out-of-process to their serving plugin candy. `kube`/`spice`/`libvirt` are documented in their own skills.
+
+## Live-container verbs — ALL served out-of-process
+
+There are no in-core `charly check <verb>` host subcommands: every
+live-container probe verb is served out-of-process by its plugin candy and
+reached ONLY as a declarative step. No check verb is in-core: the `charly check`
+command tree is the three primary modes, `feature` and the check-run management
+subcommands (`box`/`live`/`run`/`feature`, `list`/`report`/`note`/…), nothing else.
+
+Each live-container verb (`cdp:`/`wl:`/`vnc:`/`dbus:`/`mcp:`/`record:`/`kube:`/
+`spice:`/`libvirt:`) is authored as a declarative step and
+dispatched through the provider registry exactly like a built-in verb
+(`ResolveVerb` → the out-of-process gRPC provider → `Provider.Invoke`); run a
+candy's baked steps with `charly check live <image> --filter <verb>`. `libvirt`
+(served by `candy/plugin-vm`) and `kube` (served by its own
+plugin candy) are all dispatched through that same provider registry — there is no
+separate in-`charly check` attach path. Authoring never
+says `plugin: <verb>` — you write `wl: screenshot`, `libvirt: info`, etc. The
+per-verb skill + serving plugin are listed under "References" in this skill's `SKILL.md`.
+
+Because no live-container verb is a host subcommand, an image's name can
+never collide with one — `charly check live <name>` resolves the image
+unambiguously.
+
+## Live-container verb catalog: `cdp`, `wl`, `dbus`, `vnc`, `mcp`
+
+None of these verbs has a host `charly check` subcommand — each dispatches
+out-of-process via its plugin (`candy/plugin-cdp`, `candy/plugin-wl`,
+`candy/plugin-dbus`, `candy/plugin-vnc`, `candy/plugin-mcp`; parallel to the
+`kube:`/`spice:` plugin verbs).
+The `vnc` plugin covers pod AND vm targets — the host pre-resolves the RFB endpoint
+(pod port-5900 or a VM's libvirt VNC via bridge/tunnel) and the plugin dials it.
+Every live-container
+operation (browser automation, Wayland input/screenshot, D-Bus calls, VNC
+framebuffer capture, MCP protocol probes) is authorable as a declarative step.
+All five are deploy-context only — they need a running container with port
+mappings; `charly box validate` rejects them in build context, and `charly check
+box` skips them at runtime with a clear message.
+
+**Assertion semantics:** the runner dispatches the method to the out-of-process
+plugin (`candy/plugin-cdp`, `candy/plugin-wl`, `candy/plugin-vnc`,
+`candy/plugin-dbus`, `candy/plugin-mcp`), which captures stdout/stderr/exit and
+feeds the output through the existing matcher pipeline. Queries
+(status/list/eval/text/html/url/axtree/screenshot/…) produce assertable output.
+Side-effect actions (click/type/open/close/…) pass when they exit 0 — follow them
+with a query check to verify the effect.
+
+**No state chaining:** there's no framework-managed variable to
+carry a tab ID or window handle from one check to the next. Authors rely
+on conventions (new tabs are usually ID 1) and inspect state via
+follow-up `cdp: list` checks if needed.
+
+### Method allowlist — `cdp` (the methods + the SPA-nested ones)
+
+Queries: `status`, `list`, `url`, `text`, `html`, `eval`, `axtree`,
+`coords`, `raw`, `wait`, `screenshot`.
+Actions: `open`, `close`, `click`, `type`.
+SPA-nested (selkies coordinate-scaling / passthrough input):
+`spa-status`, `spa-click`, `spa-type`, `spa-key`, `spa-key-combo`,
+`spa-mouse`.
+
+```yaml
+plan:
+    - check: the CDP endpoint is reachable
+      id: cdp-up
+      cdp: status                   # scalar sugar == {method: status}
+      stdout:
+          equals: ok
+
+    - check: the page title is Dashboard
+      id: cdp-page-title
+      cdp:
+          method: eval
+          tab: "1"
+          expression: "document.title"
+      stdout: "Dashboard"
+
+    - check: a non-empty CDP screenshot is captured
+      id: cdp-screenshot-valid
+      cdp:
+          method: screenshot
+          tab: "1"
+          artifact: /tmp/cdp.png
+          artifact_min_bytes: 10000   # PNG must be non-empty
+```
+
+### Method allowlist — `wl` (22 top-level + 4 overlay + 12 sway)
+
+Queries: `screenshot`, `status`, `toplevel`, `windows`, `geometry`,
+`xprop`, `atspi`, `clipboard`.
+Actions: `click`, `double-click`, `mouse`, `scroll`, `drag`, `type`,
+`key`, `key-combo`, `focus`, `close`, `fullscreen`, `minimize`, `exec`,
+`resolution`.
+Overlay-nested: `overlay-list`, `overlay-status`, `overlay-show`,
+`overlay-hide`.
+Sway-nested: `sway-tree`, `sway-workspaces`, `sway-outputs`, `sway-msg`,
+`sway-focus`, `sway-move`, `sway-resize`, `sway-kill`, `sway-floating`,
+`sway-layout`, `sway-workspace`, `sway-reload`.
+
+```yaml
+plan:
+    - check: a non-empty desktop screenshot is captured
+      id: wl-desktop-captured
+      wl:
+          method: screenshot
+          artifact: /tmp/wl.png
+          artifact_min_bytes: 10000
+
+    - check: at least one toplevel window is present
+      id: wl-has-windows
+      wl: toplevel
+      stdout:
+          matches: "."      # at least one line of output
+
+    - check: sway reports workspace "1"
+      id: wl-sway-has-workspace-1
+      wl: sway-workspaces
+      stdout:
+          contains: '"name":"1"'
+```
+
+### Method allowlist — `dbus` (the methods)
+
+Queries: `list`, `call`, `introspect`.
+Actions: `notify`.
+
+```yaml
+plan:
+    - check: the Notifications service is registered on the bus
+      id: dbus-notifications-registered
+      dbus: list
+      stdout:
+          contains: "org.freedesktop.Notifications"
+
+    - check: the Notifications service answers GetCapabilities
+      id: dbus-get-capabilities
+      dbus:
+          method: call
+          dest: org.freedesktop.Notifications
+          path: /org/freedesktop/Notifications
+          member: org.freedesktop.Notifications.GetCapabilities
+      stdout:
+          contains: body
+```
+
+### Method allowlist — `vnc` (the methods)
+
+Queries: `status`, `screenshot`, `rfb`.
+Actions: `click`, `mouse`, `type`, `key`, `passwd`.
+
+```yaml
+plan:
+    - check: the VNC endpoint is reachable
+      id: vnc-up
+      vnc: status
+      stdout:
+          equals: ok
+
+    - check: a non-empty VNC framebuffer is captured
+      id: vnc-framebuffer-captured
+      vnc:
+          method: screenshot
+          artifact: /tmp/vnc.png
+          artifact_min_bytes: 5000
+```

@@ -1,0 +1,139 @@
+# Authoring gotchas 1-8
+
+Load when a probe fails for a reason the plan does not show: ports, status values, missing tools, streams, regexes, variables, package names.
+
+## Authoring Gotchas (learned the hard way)
+
+These are the non-obvious issues that surface only when you run the tests
+against real containers. Skim before writing new checks.
+
+### 1. Host-side deploy tests: `127.0.0.1:${HOST_PORT:N}`, not `${CONTAINER_IP}:${HOST_PORT:N}`
+
+In rootless podman, the container's pod-network IP (e.g. `10.89.0.x`) is
+not routable from the host. `${HOST_PORT:N}` resolves to a port on the
+host's loopback that forwards into the container. Combining them is
+nonsense:
+
+```yaml
+# ❌ WRONG — 10.89.0.x:HOST_PORT is unreachable from either side.
+addr: ${CONTAINER_IP}:${HOST_PORT:8080}
+
+# ✓ RIGHT — host-side access via the forwarded port.
+addr: 127.0.0.1:${HOST_PORT:8080}
+
+# ✓ ALSO RIGHT — in-container, using the container port directly.
+command: curl -fsS http://127.0.0.1:8080/health
+in_container: true
+```
+
+Use `${CONTAINER_IP}` only from inside another container in the same pod.
+
+### 2. `http` status is a single int — no lists
+
+```yaml
+# ❌ WRONG — yaml unmarshals a list to int fails with "cannot unmarshal !!seq"
+status: [200, 301, 302]
+
+# ✓ RIGHT — pick the most-likely code. Or author multiple tests.
+status: 200
+```
+
+For endpoints that return 400/401 when probed without auth (MCP servers,
+API endpoints), `status: 400` is a legitimate "endpoint exists and refuses
+empty input" check.
+
+### 3. `pgrep`, `ss`, `nc` are not in minimal images
+
+The `process:`, `port: listening`, and `nc`-based command tests silently
+fail on images that skip `procps-ng` / `iproute` / `ncat`. Portable
+alternatives:
+
+| Intent | Portable alternative |
+|--------|----------------------|
+| "supervisord is running" | `command: supervisorctl pid; exit_status: 0` (in_container) |
+| "some program under supervisord" | `service: <name>; running: true` |
+| "port N listening in-container" | `command: curl -fsS http://127.0.0.1:N/<route>; in_container: true` |
+| "port reachable from host" | `addr: 127.0.0.1:${HOST_PORT:N}; reachable: true` (Go-native dial) |
+
+### 4. `supervisorctl status` exits 3 when any program is non-RUNNING
+
+Layers like `hermes` declare `autostart=false` programs (e.g.
+`hermes-whatsapp`), which leaves them STOPPED. `supervisorctl status`
+returns exit 3 — fails `exit_status: 0` checks.
+
+```yaml
+# ❌ BRITTLE — fails if any program is autostart=false.
+command: supervisorctl status
+exit_status: 0
+
+# ✓ ROBUST — `pid` asks for supervisord's own PID, 0 iff the socket
+# responds.
+command: supervisorctl pid
+exit_status: 0
+in_container: true
+```
+
+### 5. Know which stream a `--version`-style command writes to
+
+`charly version` writes to stdout (via `fmt.Println`) — the canonical
+`candy/charly/charly.yml` test asserts a `stdout:` matcher.
+
+```yaml
+plan:
+    - check: charly version prints a CalVer to stdout
+      id: charly-version
+      command: /usr/local/bin/charly version
+      exit_status: 0
+      stdout:
+          - matches: "[0-9]{4}\\.[0-9]+"
+```
+
+But other tools genuinely write to stderr — `ssh -V`, `openssl version`,
+some `*-config --version` scripts. Always probe first
+(`charly cmd <image> '<cmd> 2>&1 >/dev/null'` — if the output shows up here
+it was stderr; if silent, it's stdout). See also the `ssh-version`
+check in `candy/ssh-client/charly.yml` which IS a real stderr case.
+
+### 6. Drop `$` anchor in `matches:` regexes on command output
+
+Command stdout typically ends with `\n`. Go's `regexp` treats `$` as
+end-of-input (not end-of-line by default), so `\.ipynb$` won't match
+`path.ipynb\n`. Drop the anchor:
+
+```yaml
+# ❌ WRONG — fails because trailing newline
+stdout:
+  - matches: "\\.ipynb$"
+
+# ✓ RIGHT — substring match is usually what you want
+stdout:
+  - matches: "\\.ipynb"
+```
+
+### 7. `${VAR:-default}` is not supported by charly's resolver
+
+charly's variable resolver accepts `${IDENT}` only — no bash-style defaults,
+no parameter expansion. An unresolved variable is reported as a
+`unresolved variables: <name>` SKIP.
+
+```yaml
+# ❌ Parsed as a single var name; reported as unresolved if not set
+command: psql -U ${POSTGRES_USER:-postgres}
+
+# ✓ Plain env-var reference; resolves from the container's environment
+# in the deploy context. For a true default, set it in the layer's `env:`.
+command: psql -U ${POSTGRES_USER}
+```
+
+### 8. Fedora 43 package renames — query the installed name, not the dnf request
+
+The `package:` verb does exact string equality against the rpm
+database, not the dnf install request. When dnf resolves a virtual
+provides, the test must name the actual installed package.
+
+| dnf request | Installed name on Fedora 43 |
+|-------------|-----------------------------|
+| `redis` | `valkey-compat-redis` |
+| `liberation-fonts` | `liberation-sans-fonts` (+ `-serif-fonts`, `-mono-fonts`) |
+
+Always verify with `charly shell <image> -c 'rpm -qf /path/to/binary'`.

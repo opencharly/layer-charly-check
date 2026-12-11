@@ -1,0 +1,155 @@
+# Beds and R10 — testing standards and flag discipline
+
+Load before claiming a runtime tier and before passing any flag to `charly check run`.
+
+## The 11 Testing Standards
+
+**Numbered 0–11, which is twelve entries.** Standard 0 (RDD) is the *proactive* bookend and is not
+counted among the eleven: the eleven are the verification standards an attribution tier binds
+against. Standard 0 and Standard 11 are the two ends of the same loop, which is why 0 sits in the
+list rather than beside it.
+
+Unit tests are not a substitute for running the service — a green `go test ./...` proves compilation and loader behavior, not that a service actually starts.
+
+These are the standards behind the rulebook's "fully tested and validated" tier. Apply them whenever a change could affect Containerfile generation, OCI labels, init systems, service startup, or deploy code.
+
+0. **Prove every high-risk assumption before you edit (RDD — Risk Driven Development)** — the proactive bookend to Standard 11's fresh-rebuild gate. Low-risk orientation ("what does layer X do") is a skill lookup (C0, zero risk); every high-risk assumption — including any a skill or the code merely *asserts*, and above all whether this layer composition at its latest available versions builds / deploys / runs together — is proven on a `disposable: true` bed first (`charly check` it). Never accept docs or code as ground truth for a high-risk decision; if the bed disagrees with a skill, the skill is stale — fix it. Standard 0 (validate forward, riskiest-first) and Standard 11 (re-verify on a fresh rebuild) are the two ends of the same loop.
+
+1. **Build a real artifact** (C8) — `charly box build <image>` / `go build` / `charly vm build <vm>`. Not just `go test`. Not just `charly box generate`.
+2. **Verify the emitted artifact's content** (C8) — `grep -c supervisord-conf .build/<image>/Containerfile` for any image that uses supervisord; `charly check libvirt domain-xml <vm>` for a VM.
+3. **Verify critical OCI / capability labels post-build** (C8) — `charly box labels <ref> --format init` (or any `ai.opencharly.<key>` shorthand) prints the built ref's label and exits non-zero when absent; `charly box labels <ref>` lists the whole capability contract (`/charly-internals:capabilities`). Empty / missing label → the detection path silently returned nil → regression.
+4. **Deploy to a disposable target** (C11) — never experiment on a resource that doesn't carry `disposable: true`. If no suitable disposable target exists, create one first (`charly deploy add <name> <ref> --disposable` or mark a VM `disposable: true` in `charly.yml` and `charly vm create`). The setup is part of the task. On a disposable target: `charly update <name>` (unattended). On anything else: confirm with the user before any irreversible destroy — except preempting a declared-`preemptible:` holder, which is standing-authorized (reversible: graceful stop + guaranteed restore).
+5. **Target must reach steady-state** — `charly status <image>` → `running`; `charly check libvirt info <vm>` → state `running`; SPICE socket file exists and accepts a handshake. If the service start-limit is hit, the container is crashing — read `charly logs <image>` and reproduce in a disposable shell (`charly shell <image>`, running the service command manually).
+6. **Run the declarative test suite** — `charly check live <image>` full three-section pass against the live container (or `--uri` / `--host` remote equivalent for a remote target).
+7. **Verify the deployed binary is the one you built** (C10) — `charly version` on the target matches the expected CalVer, and `charly status <image>` (detail `Image ref:` line; JSON `image_ref`) shows the running container's image ref carries THIS build's CalVer tag, not the prior one. Source-only changes (Syncthing, git push) do not update the deployed binary; you must build AND deploy on the target host.
+8. **C10 covers PLUGIN binaries, not just `charly`** — a verb served OUT-OF-PROCESS
+   loads the packaged plugin from `/usr/lib/charly/plugins/` unless
+   `CHARLY_PLUGIN_DIR` points at your build. So a live run of an out-of-process
+   verb, and any bed that exercises one, proves NOTHING about your rebuild by
+   default: it runs the installed plugin and cannot fail on code you just wrote.
+   Both a live run and a full bed go green this way. `CHARLY_PLUGIN_DIR` need only hold the plugin UNDER TEST — the loader
+   falls back to `/usr/lib/charly/plugins` for everything else, so staging the full set is
+   unnecessary. Set it — then assert the changed path actually executed rather
+   than inferring it from a PASS. Same failure family as invoking a stale
+   `/usr/bin/charly`: "the binary under test must be the one invoked" applies to
+   every binary in the chain.
+
+   **The compiled-in mirror of this standard.** The remedy above is stated for an
+   OUT-OF-PROCESS verb and does not generalise: a candy named in charly's
+   `compiled_plugins:` is emitted by `pluginsgen` as a `registerCompiledPlugin(...)`
+   call and resolved as a `require` pin, so the plugin is LINKED INTO `bin/charly` —
+   and no environment variable re-points a linked symbol. `CHARLY_PLUGIN_DIR` is read
+   only by the out-of-process loader (`charly/plugin_loader.go`) and is never
+   consulted for a compiled-in plugin; `CHARLY_REPO_OVERRIDE` re-points the candy
+   RESOLVER and the local plugin source, not the Go module graph. A bed run on a
+   stock binary therefore cannot fail on an unmerged compiled-in plugin AT ALL — the
+   same "proves nothing about your rebuild" failure this standard exists to catch,
+   and harder to notice, because the plugin genuinely is in the binary and the run
+   genuinely is a bed run.
+
+   The sanctioned override is
+   `scripts/bootstrap-charly.sh --dev-plugin <candy-name>=<repo-checkout>`
+   (repeatable). `pluginsgen` re-points its ENTIRE read of that repo at the local
+   checkout and emits a SEPARATE `go.work.dev` selected only by an explicit `GOWORK=`,
+   so the committed `go.work`/`go.work.sum` stay byte-identical (a workspace's sum
+   file is keyed to its own path, so a dev build's lock lands in `go.work.dev.sum`);
+   a later run WITHOUT the flag deletes `go.work.dev`, so a stale dev workspace can
+   never resolve a local tree for a plain build. The build prints a `DEV BUILD`
+   banner on stderr and refuses `--install`. Before compilation the generator
+   validates both halves: the name must appear in `compiled_plugins:`, and the
+   checkout's `candy/<candy-name>/go.mod` must declare module
+   `github.com/opencharly/<candy-name>/candy/<candy-name>` — the path the generated
+   registration imports.
+
+   Then assert the changed path EXECUTED rather than inferring it from a PASS — the
+   discipline above, against two traps that each read as a false green:
+
+   - `go version -m <binary>` reports the plugin's module as `(devel)` in a
+     `--dev-plugin` build and as the module-proxy tag in a release build. That is the
+     cheap discriminator between the two binaries, and it is necessary but NOT
+     sufficient: it proves the module GRAPH, not that the changed arm ran.
+   - Set-difference the two binaries' plugin symbol tables (`go tool nm`) — never
+     `grep` for the changed name with a package-anchored pattern (`<pkg>.<name>`).
+     A method's symbol carries its receiver between the package and the name —
+     `<pkg>.(*T).Method`, e.g.
+     `github.com/opencharly/plugin-check/candy/plugin-check.(*bedRunState).snapshotStep`
+     — so an anchored pattern matches every plain function and no method at all: a
+     change confined to method bodies reads as absent, and a real regression reads
+     as clean. (An unanchored `<pkg>` grep does find them — the trap is the anchor.)
+9. **Verify runtime deps are installed via package management** (C10) — on the host: `charly doctor` (dependency status), or the host package manager directly (`rpm -q <pkg>` / `pacman -Q <pkg>` — host packages are not charly-managed resources, so the package manager IS their interface); inside a container: `charly cmd <box> 'rpm -q <pkg>'`. Manual installs do not count — they won't survive a fresh install on a synced host. Every runtime dep must live in `setup.sh` + the charly candy's `packaging:` section (`candy/charly/charly.yml`).
+10. **Leave the target healthy, not paused/errored** — the final `charly status` (and `charly check libvirt info <vm>` for a VM) is healthy. If the target is in a broken state during exploration, `charly update` it back to the committed config before continuing — never layer experiments on broken state.
+11. **Re-verify on a fresh rebuild after committing the source-level fix** (C11) — `charly update <disposable-target>` one more time from clean, with the new source applied. Run standards 1–10 again against this fresh rebuild. **This is the acceptance gate.** A fix that works on a hand-patched target but not on a fresh rebuild is a regression waiting for the next unrelated rebuild to wipe your patch. Paste both the exploratory-pass output and the fresh-rebuild-pass output into the conversation — the user sees both.
+
+### `charly check live parent.child` reaches the actual leaf
+
+`charly check live <parent>.<child>` walks the dotted deployment path through
+`ResolveDeployChain` (`sdk/deploykit/deploy_chain.go`) and constructs a multi-hop
+`DeployExecutor` chain that lands probes inside the leaf's actual
+venue — `command: id` for a pod-in-VM leaf returns the inner pod's user, not
+the parent VM's. Live-check and AI-iteration-scoring chain construction go
+through the same code path `charly deploy add` uses.
+For deeply-nested paths, each segment adds one hop:
+
+```bash
+charly check live check-vm                            # → SSHExecutor (1 hop)
+charly check live check-vm.inner                      # → SSH + podman exec charly-check-vm_inner (2 hops)
+charly check live check-vm.inner.deeper               # → SSH + 2× podman exec (3 hops)
+```
+
+Same chain primitive (`NestedExecutor`) used everywhere — `charly deploy
+add`, `charly check live`, `charly check run` (AI iteration scoring).
+
+**Exception — a pod leaf nested in a VM delegates its check to the guest.** Because
+the host-vantage probes (the protocol verbs cdp/wl/vnc/dbus, which dispatch
+out-of-process via their plugin — `candy/plugin-cdp`/`candy/plugin-wl`/`candy/plugin-vnc`/`candy/plugin-dbus` —
+against the container resolved on the host's podman; and
+`${HOST_PORT}` addr/http, resolved via host `podman inspect`) cannot
+reach a container living in the guest, `charly check live <vm>.<pod>` does not
+chain-dispatch those per-check (they would skip). Instead `runVm` runs
+`charly check live <pod>` in the guest over SSH (`guestNestedCheckCmd` →
+`SSHExecutor.RunCapture`), where the nested pod is a direct pod — guest-local
+podman, ports on guest localhost, the guest `charly` (installed by
+`EnsureCharlyInGuest`) — so cdp/wl/mcp + `${HOST_PORT}` run natively, zero skips.
+The guest reads the same baked checks from the cp-box'd pod image, so the check
+set is identical; the host propagates the guest's report + exit code. A
+pod-in-pod or vm-in-vm leaf (no host↔guest container boundary) still uses the
+multi-hop chain above. See `references/cross-deployment-probing.md` ("Cross-deployment
+probing") for the symmetric authoring surface in a bed's plan (venue-from-position members).
+
+### Standards violations to avoid
+
+A green `go test ./...` run does not prove a cutover done — build, deploy, run, and test the live target every time. A post-`charly update` re-test must run against the freshly deployed container, not the prior one still resident from before the update (an `is not running` error on the new container means the update broke it, not that "tests pass in aggregate"). A service-start failure (`A dependency job for X failed` + immediate exit) is a real error to read (`charly logs`) and reproduce (`charly shell`), never a presumed transient. `disposable: true` is the sole destroy authorization — a `lifecycle: dev` tag and "it's a dev box" framing grant none; everything else needs user confirmation regardless of hostname. A fix verified only on a target hand-patched over an afternoon is unverified; re-run `charly update` from clean and re-verify before claiming success. A plan that said "one PR" gets no invented Phase 2. Docs and code are not proof for a high-risk assumption — prove it on a disposable bed first (Standard 0); conversely, don't bed-test a low-risk fact a skill already states — that is wasted effort. Risk, not documentation status, is the trigger.
+
+If the step needs state that's only available on a live deployment (volumes, env, tunnel), author it at `context: [runtime]` — the context `charly check live` activates. If it needs something at build only (binary path, package presence), author at `context: [build]`. Those two ARE the check engine's contexts: a `check:` step scoped `context: [deploy]` is active in NEITHER mode and never runs; `deploy` keeps its meaning on a `run:` step, where it names the install timeline. Both active contexts must pass for the cutover to be real.
+
+**Confidence tier mapping:** The "fully tested and validated" confidence level in the project rulebook's AI-attribution table requires all the standards met — including the fresh-rebuild re-verification. Anything short of that ships at a lower confidence tier.
+
+### Flag discipline — the `iterate:`/bed config IS the test specification
+
+The `iterate:` block / the deploy config in the project's `charly.yml` IS the
+test spec; the operator authorizes overrides, not Claude. Passing any
+scope-shrinking flag to `charly check run` (or `charly check live`) without the user
+explicitly naming that flag in the same conversation turn is the same fraud
+class as dry-run-as-R10. The catalog:
+`--plateau-iteration`, `--max-step`, `--tag`, `--skip-rebuild`,
+`--on-pod` / `--on-vm` / `--on-host`, `--keep-repo`, `--dry-run`, and the bed
+flags `--no-rebuild` (skips the R10 fresh-rebuild gate) and `--keep`.
+(Fanning the full roster out concurrently — `charly check run <roster>` on a
+`kind:check-roster` entity, its `lanes` pool overlapping every bed — is
+scope-expanding, not shrinking: it is in-spec without authorization when "R10
+gate by change class" mandates the full fan-out for a cross-cutting change,
+and needs authorization only as a substitute for the class-mandated gate.) Internal-voice triggers — "tractable wall-clock", "for the
+canary", "to fit session bounds", "shorten this run", "skip the heavy leg",
+"faster iteration cycle" — are confessions, not defences. The `iterate:`
+block's `plateau_iteration` and the AI's `progress_no_improvement_timeout` together
+define the AI's recovery budget per phase; narrow neither without explicit
+authorization. Speed levers that do not shrink scope (e.g. `--stage-parallelism`, `--jobs`) need
+no authorization — the lever catalog is `/charly-internals:bed-runs` "Speed
+that does not shrink the proof".
+
+**Run retention (`section.operations.retention.check_run`).** After `charly check run`
+(any path — bed / `iterate:` entity), `.check/<name>/` is trimmed to the newest N run
+artifacts (CalVer run dirs, `runs/<id>/` dirs, `result-<calver>.yml`). `NOTES.md` (the
+durable Syncthing-replicated memory) is always preserved. N is the local document's
+`section.operations.retention.check_run`; `0` or absent disables. Apply on demand with
+`charly clean --check`. See `/charly-core:clean`.
