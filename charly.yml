@@ -88,7 +88,7 @@ check-skill:
                   | **Run** | you / CI | `charly box feature run <image>` / `charly check feature run <deployment>` | Execute the plan; per-step pass/fail + grader evidence. |
                   | **Iterate** | you / an agent | edit + re-run, OR `charly check run <bed>` (an `iterate:` bed) | Drive red→green by hand, or let the plateau-bounded AI loop write the code until the `check:` steps pass. |
                   | **Bake** | the build | `charly box build` | `description:` + plan steps bake into `ai.opencharly.description`; runs source-less against a pulled image. |
-                  | **Gate** | R10 | `charly check run <bed>` | Runs the bed image's deterministic `check:` steps — every candy ships them (ADE authoring is mandatory: `charly box validate` requires a non-empty `description:` string and at least one deterministic `check:` step). The live agent grader via `charly check feature run` stays opt-in. |
+                  | **Gate** | R10 | `charly check run <bed>` | Runs the bed image's deterministic `check:` steps. A candy MUST ship a non-empty `description:`; its `check:` steps are optional (D-VAL-1). The live agent grader via `charly check feature run` stays opt-in. |
 
                   ### The BIND contract — a step binds to its verifier by shape
 
@@ -560,6 +560,9 @@ check-skill:
                   every deploy verb resolves a bed by name; `charly check run <bed>` drives the
                   full R10 sequence on it:
 
+                  A bed is hand-written, the shape DESIGN §16.7 retires: `/charly-check:check` states what
+                  the tool implements of it, and no new hand-written bed is added.
+
                   This is the **ecosystem-wide** rule: every repo-shipped disposable test bed —
                   the main repo's beds AND every `box/<distro>` submodule's beds (the arch /
                   cachyos / debian / ubuntu / fedora bootstrap-VM and pacstrap/debootstrap beds) —
@@ -675,7 +678,7 @@ check-skill:
                   scope-shrinking flag to `charly check run` (or `charly check live`) without the user
                   explicitly naming that flag in the same conversation turn is the same fraud
                   class as dry-run-as-R10 (the project rulebook R10 flag-override clause). The catalog:
-                  `--plateau-iteration`, `--max-scenario`, `--tag`, `--skip-rebuild`,
+                  `--plateau-iteration`, `--max-step`, `--tag`, `--skip-rebuild`,
                   `--on-pod` / `--on-vm` / `--on-host`, `--keep-repo`, `--dry-run`, and the bed
                   flags `--no-rebuild` (skips the R10 fresh-rebuild gate) and `--keep`.
                   (Fanning the full roster out concurrently — `charly check run <roster>` on a
@@ -691,93 +694,50 @@ check-skill:
                   no authorization — the lever catalog is `/charly-internals:bed-runs` "Speed
                   that does not shrink the proof".
 
-                  **Run retention (`defaults.keep_check_runs`).** After `charly check run` (any path —
-                  bed / `iterate:` entity), `.check/<name>/` is trimmed to the newest N run
-                  artifacts (CalVer run dirs, `runs/<id>/` dirs, `result-<calver>.yml`) so harness
-                  output doesn't accumulate unbounded. `NOTES.md` (the durable Syncthing-replicated
-                  memory) is always preserved. Set `defaults.keep_check_runs` in `charly.yml`
-                  (`0`/absent disables); apply on demand with `charly clean --check`. See
-                  `/charly-core:clean`.
+                  **Run retention (`section.operations.retention.check_run`).** After `charly check run`
+                  (any path — bed / `iterate:` entity), `.check/<name>/` is trimmed to the newest N run
+                  artifacts (CalVer run dirs, `runs/<id>/` dirs, `result-<calver>.yml`). `NOTES.md` (the
+                  durable Syncthing-replicated memory) is always preserved. N is the local document's
+                  `section.operations.retention.check_run`; `0` or absent disables. Apply on demand with
+                  `charly clean --check`. See `/charly-core:clean`.
 
                   ### The ecosystem's disposable test-bed deploys
 
-                  The live roster is `grep '^check-.*:' <repo>/charly.yml` — this table is a
-                  snapshot of the headline beds; rosters change across cutovers, so verify a
-                  bed name against the live tree before launching it.
+                  The roster lives in the `charly.yml` files, so read it there, never from a copy:
 
-                  | Bed | Target | Ref | Surface |
-                  |---|---|---|---|
-                  | `check-k3s-vm` | vm | `from: k3s-vm` | kube (all the methods) + guest-side file/service/port/process, http via port-forward, the external vm deploy end-to-end |
-                  | `check-helm-vm` | vm | `from: k3s-vm` | the helm-release install step + `verb:helm` release-status assertion against a real k3s control plane |
-                  | `check-local-vm` | vm | `from: eval-host-vm` | guest-as-host proof of the `kind: local` layer-application path via ShellExecutor, run INSIDE the disposable eval VM |
-                  | `check-builder-vm` | vm | `from: eval-vm` | the cross-host builder (npm/cargo/pixi/aur) + machine-venue extract |
-                  | `check-charly-vm` | vm | `from: charly-vm` | `charly` toolchain binary-install witness (the candy's `copy: bin/charly` run step lands the in-development binary at /usr/bin/charly) on the cloud VM |
-                  | `check-sidecar-pod` | pod | `image: check-k8s-deploy-app` | the sidecar de-type (Cutover D) — `charly config` generates the sidecar quadlet end-to-end |
-                  | `check-pod-overlay` | pod | `image: check-pod-overlay-app` | the pod overlay merge (project ↔ per-machine) |
-                  | `check-boxload-pod` | pod | `image: check-boxload-app` | `charly box load` into a nested rootless podman store |
-                  | `check-k8s-deploy` | group | `target: kubernetes` | the deploy:kubernetes preresolver → Kustomize tree → apply |
-                  | `check-group` | group | members | the group de-type (targetless group with members) |
-                  | `check-preflight-local` | group | members | the check-run image PREFLIGHT arm (iterate path, host target) |
-                  | `check-structkind` | examplestructkind | nested vm | the external STRUCTURAL plugin kind with authored-member input-threading |
-                  | `check-commands-local` / `check-agent-local` | local | `host: local` | the externalized CLI command witnesses that compose MULTIPLE plugin owners (clean/settings/candy/box/authoring/status) and the agent de-type — no single owning repo |
-                  | `check-sway-browser-vnc-pod` | pod | `image: sway-browser-vnc` | cdp/wl/vnc/dbus/mcp/record + pod-side file/service/port/process/http |
-                  | `check-pod` | pod | `image: check-pod` | combined mechanism bed: `candy:` image build + `candy:` layer composition order + `kind: pod` runtime (nc :18794 + supervisord) + every deploy-target rendering path |
-                  | `check-versa-pod` | pod | `image: versa` | versa OSM analytics + vector-tile + marimo MCP |
-                  | `check-cachyos-gpu-vm` / `check-selkies-labwc-nvidia-vm` / `check-selkies-kde-nvidia-vm` | vm | `from: cachyos-gpu-vm` | VFIO GPU-passthrough + nested selkies NVENC streaming (`requires_exclusive: [nvidia-gpu]` — serialized) |
-                  | `check-arch-pacstrap-vm` / `check-arch-vm` / `check-cachyos-vm` / `check-debian-debootstrap-vm` / `check-ubuntu-debootstrap-vm` / `check-fedora-vm` | vm | `from: <distro>-vm` | the distro bootstrap-VM beds (pacstrap / debootstrap) |
-                  | `check-cross-pod-cdp` / `check-cross-vm-http` / `check-cross-local-http` / `check-cross-local-driver` | pod/vm/local | — | cross-deployment probing (pod→pod, host→pod/VM) |
-                  | `check-preempt-arbiter-pod` / `check-preempt-live-pod` / `check-preempt-vm-live` | pod/vm | — | the resource-arbitration (preempt) beds |
-                  | `check-enc-pod` / `check-enc-port-pod` / `check-tunnel-pod` / `check-tutorial-shell` / `check-addcandy-pod` / `check-stepkind-emit-pod` / `check-ollama-pod` / `check-fedora-coder-pod` / `check-charly-fedora-pod` / `check-fedora-test-pod` | pod | — | the fedora mechanism + tooling beds |
-                  | `check-arch-vscode-pod` / `check-tmux-pod` / `check-agent-pod` / `check-agent-live` / `check-agent-live-claude` | pod | — | the arch tooling + agent beds |
-                  | `check-cachyos-ollama-pod` / `check-cachyos-ollama-rocm-pod` / `check-cachyos-comfyui-pod` / `check-cachyos-immich-pod` / `check-selkies-kde-pod` / `check-selkies-labwc-pod` / `check-charly-selftest-pod` / `check-githubrunner-pod` | pod | — | the cachyos ML/desktop/tooling beds |
-                  | `check-debian-coder-pod` / `check-ubuntu-coder-pod` | pod | — | the debian/ubuntu coder pods |
+                  ```bash
+                  git -C <repo> grep -E '^check-[a-z0-9-]+:' -- '*charly.yml'   # then read the entry: a bed is disposable: true
+                  ```
 
-                  Bed homes: a bed lives in the repo that OWNS the artifact it tests — the
-                  check-bed runner's dev-tree override (`CHARLY_REPO_OVERRIDE`, from
-                  `SelfSuperprojectOverridePair`) points the bed project's OWN superproject's
-                  `@github` refs at the local tree, so a candy owned by another repo is only
-                  exercised as in-development code when the bed lives with its owner. The main
-                  repo's `charly.yml` owns the core mechanism beds above (loader / InstallPlan /
-                  IR / deploy-target / plugin-host seams, plus the multi-owner command
-                  witnesses); the distro submodules own the distro beds (arch, cachyos,
-                  debian, fedora, ubuntu, omarchy) and run from that submodule (e.g. `charly -C
-                  distro-fedora check run check-pod` from the umbrella root).
-                  Relocated to their artifact owners: `check-docs` → `layer-docs-site`;
-                  `check-marketplace` → `plugin-marketplace`; `check-dsh-pod` → `pod-dsh`;
-                  `check-agentteams-pod` / `-snapshot` / `-vm` → `layer-agentteams`;
-                  `check-{arch,fedora,debian,ubuntu,alpine}-repo` → the matching `charly-<distro>`
-                  packaging repo; and the single-owner command/plugin witnesses
-                  (`check-udev-local`, `check-preempt-local`, `check-migrate-local`,
-                  `check-feature-local`, `check-doctor-local`, `check-gpu-local`,
-                  `check-bpf-local`, `check-cardwire-local`, `check-exampledeploy`,
-                  `check-substrate`) → their plugin repos. Run each from its owning repo root.
+                  Bed homes: a bed lives in the repo that OWNS the artifact it tests — the check-bed
+                  runner's dev-tree override (`CHARLY_REPO_OVERRIDE`, from `SelfSuperprojectOverridePair`)
+                  points the bed project's OWN superproject's `@github` refs at the local tree, so a candy
+                  owned by another repo is only exercised as in-development code when the bed lives with its
+                  owner. The main repo's `charly.yml` owns the core mechanism beds (loader / InstallPlan /
+                  IR / deploy-target / plugin-host seams, plus the multi-owner command witnesses); the
+                  distro submodules own the distro beds and run from that submodule (`charly -C
+                  distro-fedora check run <bed>` from the umbrella root); the single-owner command and plugin
+                  witnesses live in their plugin repos. Run each from its owning repo root.
 
-                  Naming: `check-<descriptor>-<kind>`, dropping a redundant suffix when the
-                  descriptor already equals the kind AND the short form is free (`check-local`,
-                  `check-pod`). The harness AI-sandbox pod (the `iterate:` block's `sandbox:`
-                  target) is named
-                  `check-sandbox`, kept disjoint from these beds. Nothing in the `charly` Go code
-                  hardcodes that name — it flows from the `iterate.sandbox:` field through
-                  `ResolveIterateSandbox`, and prompts reference it via the `${TARGET_NAME}`
-                  substitution token. **The sandbox is an operator-provisioned per-host
-                  deploy** — the runner restarts-but-never-creates it: provision once with
-                  `charly deploy add check-sandbox <ref> --disposable` + `charly start
-                  check-sandbox` (the ref must provide charly + nested podman + the configured
-                  AI CLI; the per-host overlay never ships with the repo). On a host without
-                  the entry, `charly check run <bed>` fails fast with exactly that
-                  remediation. The supporting
-                  `vm: k3s-vm` entity lives in the project `charly.yml` alongside its beds, with a
-                  SEPARATE `kind: kubernetes` profile per bed that deploys it (`check-k3s-vm-ctx`,
-                  `check-k8s-deploy-cluster-ctx`) — each pinned to that bed's own per-deploy
-                  kubeconfig context, so sibling beds sharing the one `vm:` entity never resolve
-                  through each other's cluster. `disposable: true` is the sole authorization
-                  for the unattended destroy+rebuild (see `/charly-internals:disposable`). Two
-                  load-time guards back the beds: `validateCheckBeds` enforces the deploy's substrate
-                  kind ∈ {pod, vm, local}, a resolvable cross-ref, and `disposable: true`;
-                  `foldCheckBeds` enforces the deploy's name is disjoint from every other deploy.
-                  Neither checks host ports —
-                  disjoint ports across beds are the author's responsibility (an overlap fails the
-                  second bed at deploy via `CheckPortAvailability`).
+                  The harness AI-sandbox pod (the `iterate:` block's `sandbox:` target) is named
+                  `check-sandbox`, kept disjoint from the beds. Nothing in the `charly` Go code hardcodes
+                  that name — it flows from the `iterate.sandbox:` field through `ResolveIterateSandbox`, and
+                  prompts reference it via the `${TARGET_NAME}` substitution token. **The sandbox is an
+                  operator-provisioned per-host deploy** — the runner restarts-but-never-creates it:
+                  provision once with `charly deploy add check-sandbox <ref> --disposable` + `charly start
+                  check-sandbox` (the ref must provide charly + nested podman + the configured AI CLI; the
+                  per-host overlay never ships with the repo). On a host without the entry, `charly check run
+                  <bed>` fails fast with exactly that remediation. The supporting `vm: k3s-vm` entity lives in
+                  the project `charly.yml` alongside its beds, with a SEPARATE `kind: kubernetes` profile per
+                  bed that deploys it (`check-k3s-vm-ctx`, `check-k8s-deploy-cluster-ctx`) — each pinned to
+                  that bed's own per-deploy kubeconfig context, so sibling beds sharing the one `vm:` entity
+                  never resolve through each other's cluster. `disposable: true` is the sole authorization for
+                  the unattended destroy+rebuild (see `/charly-internals:disposable`). Two load-time guards
+                  back the beds: `validateCheckBeds` enforces the deploy's substrate kind ∈ {pod, vm, local},
+                  a resolvable cross-ref, and `disposable: true`; `foldCheckBeds` enforces the deploy's name
+                  is disjoint from every other deploy. Neither checks host ports — disjoint ports across beds
+                  are the author's responsibility (an overlap fails the second bed at deploy via
+                  `CheckPortAvailability`).
 
                   **Shared-fixture image isolation — a concurrency class beyond ports.**
                   `foldCheckBeds` keeps deploy names disjoint and port auto-allocation keeps host ports
@@ -790,15 +750,9 @@ check-skill:
                   only under simultaneity. The per-run tag makes distinct beds collision-free by
                   construction.
 
-                  ### Approximate wall-clock (10-CPU 32-GB reference host)
+                  ### Wall-clock
 
-                  `check-pod` ~110s idle but **842s measured under a concurrent roster** (one build →
-                  deploy → check → fresh-update → teardown cycle covering all four mechanisms) ·
-                  `check-local-vm` ~45s · `check-sidecar-pod` ~180–290s · `check-k3s-vm` ~5–7 min ·
-                  the heavy feature beds
-                  (`check-sway-browser-vnc-pod` ~2477s ≈ 41 min incl. image build) longer.
-
-                  **These are load-dependent, and the idle figures mislead.** A bed's own newest
+                  **A bed's duration is load-dependent.** Its own newest
                   `.check/<bed>/<calver>/summary.yml` `total_seconds:` is the only honest number for its
                   duration. `charly check run <bed>` runs exactly ONE bed, so a roster run is N
                   of them — and running them sequentially would make wall-clock ≈ the sum. The
@@ -1005,8 +959,8 @@ check-skill:
                   **Which verb/bed proves what (the project rulebook R7):** `charly check box` passes on
                   zero-content stages too — it is not a substitute for the generated-artifact
                   checks (R7). For the R10 gate, pick the disposable bed whose kind matches
-                  what you changed (`check-pod` for the combined box/candy/pod/deploy-target
-                  mechanism, `check-local`, `check-k3s-vm`, or a feature bed). `charly check run`
+                  what you changed (`check-pod-overlay` for the pod deploy mechanism,
+                  `check-local-vm` for a local deploy, `check-k3s-vm`, or a feature bed). `charly check run`
                   on an `iterate:` bed is the multi-hour AI-iteration benchmark, never a quick
                   gate — the same verb dispatches by whether the entity carries an `iterate:` block.
 
@@ -1037,7 +991,7 @@ check-skill:
                   | **Documentation-only change class** — `*.md` (`AGENTS.md`, the marketplace corpus's `**/SKILL.md`, READMEs), comment-only code edits, or a submodule pointer bump to an all-documentation submodule commit; zero behavior change | markdown integrity, link checks | The non-runtime standards: adversarial consistency review, the R5 grep self-test, cross-reference validation, and command-safety gates | `documentation reviewed` | ANY bed run or image build — beds cannot fail on prose |
                   | **Hook / workflow scripts** — `.claude/hooks/*.sh`, `.claude/workflows/*.js` | `bash -n` / async-body parse | Execute the changed script live: run the hook directly (paste its output); a workflow whose control flow changed runs against ONE bed matching the change. Prompt-string-only workflow edits: parse + the non-runtime standards | `fully tested and validated` | The full bed fan-out |
                   | **Harness project configuration** — `AGENTS.md`, `.codex/**`, repo-native `.agents/**`, or an executable that provisions or validates those surfaces | Parse the changed configuration; run the project profile and static-validator checks; verify exact gitlink and linked-worktree provenance | Run the final-tree repository harness gate: execute each changed validator/provisioner directly, verify only the gitlinks dispatched by the change class at their recorded revisions, and run the committed developer-profile checks. A Git-provisioning change also proves its canonical-object reference and exact-gitlink behavior in a dedicated linked worktree. Record the exact approved commands and active managed sandbox available for this run. This proves repository-controlled behavior; never claim that it proves settings loaded by a newly launched harness process. The fresh validator independently decides whether the final-tree delta additionally requires a Charly R10 bed and runs it when required. | `fully tested and validated` | A forced restart/new session, alternate home/cache/workspace, or unrelated VM/container roster that cannot exercise repository configuration |
-                  | **`charly` Go code** | `go test ./...` + `go vet` + the R9 source build `scripts/bootstrap-charly.sh` (R9 freshness + `charly version` check on the worktree binary) | `charly check run <bed>` for EACH bed whose kind matches a touched code path: box/candy/pod/deploy-target mechanism → `check-pod`; `target: local` → `check-local`; VM / kubernetes → `check-k3s-vm`; a feature surface → its feature bed. Cross-cutting loader / resolver / IR / unified-schema changes → run the matching beds as one `kind:check-roster` roster (`charly check run <roster>`, its `lanes` pool overlapping every bed) — in-spec for that class, not a scope override; a roster run that does not include every matching bed is a partial roster, never a green gate | `fully tested and validated` | Beds whose substrate the change cannot reach |
+                  | **`charly` Go code** | `go test ./...` + `go vet` + the R9 source build `scripts/bootstrap-charly.sh` (R9 freshness + `charly version` check on the worktree binary) | `charly check run <bed>` for EACH bed whose kind matches a touched code path: box/candy/pod/deploy-target mechanism → `check-pod-overlay`; a local deploy → `check-local-vm` (a local deploy applied inside a disposable guest); VM / kubernetes → `check-k3s-vm`; a feature surface → its feature bed. Cross-cutting loader / resolver / IR / unified-schema changes → run the matching beds as one `kind:check-roster` roster (`charly check run <roster>`, its `lanes` pool overlapping every bed) — in-spec for that class, not a scope override; a roster run that does not include every matching bed is a partial roster, never a green gate | `fully tested and validated` | Beds whose substrate the change cannot reach |
                   | **Contract / library module** — a Go module with NO `main`/deployable target and therefore NO `disposable: true` entity (the `github.com/opencharly/spec` + `github.com/opencharly/sdk` contract modules; any standalone library repo). Shipping no `charly.yml` is NOT the discriminator: `spec` carries one holding only its `repo:`/`task:` maintenance manifest, and a task-only manifest is no bed venue | none beyond the suite | Run the repo's OWN committed module CI (`.github/workflows/ci.yml`: `go build ./...` + `go test ./...` + `gofmt -l .` + `golangci-lint run ./...`) GREEN on the PR head — the module suite IS the gate, because no bed CAN exist (a bed that cannot fail on the change proves nothing). The suite must genuinely EXECUTE the changed paths (a test that would FAIL without the change), not merely compile them. The `no disposable target` premise is a negative claim: prove it with executed output on the PR head — `git grep -nE '^[[:space:]]*disposable:' -- '*.yml' '*.yaml'` returns no match, and the root `charly.yml` is absent or declares no `box:`/`deploy:`/`check:` node. Key the grep to the ANCHORED key at line start: the bare string also sits in prose and in Go string literals, and a bare `grep 'charly.yml'` also matches the `*.charly.yml.golden` `workflowkit` fixtures — either form makes the premise false-negative on `sdk`. A change whose behaviour is observable only at a CONSUMER's live boundary names the consumer PR running that bed — the bed rides the consumer change (producer→consumer order, B6), never the library PR | `fully tested and validated` | A `charly check run` bed in the module repo — none can exist there; the consumer boundary bed belongs to the consumer PR |
                   | **Candy / box / pod / vm / kubernetes / local config** | `charly box validate` | Build + run a bed that composes the changed entity (a candy edit → a bed whose image stacks that candy); when no bed composes it, the R7 sequence on a disposable deploy: build → `charly check box` → deploy → `charly check live` → fresh `charly update` | `fully tested and validated` | Beds that do not compose the changed entity |
                   | **`iterate:` / ai check config** | `charly box validate` | The affected `iterate:` bed run as specified (see "Flag discipline") | `fully tested and validated` | Unrelated beds |
@@ -1230,7 +1184,7 @@ check-skill:
 
                   ## Realistic run-time expectations
 
-                  `charly check run default` is a multi-phase AI-iteration loop. Representative
+                  `charly check run verb-benchmark` is a multi-phase AI-iteration loop. Representative
                   per-phase durations (measured solving all 92/92 across 9 iterations on a
                   `disposable: true` check-sandbox):
 
@@ -1244,7 +1198,7 @@ check-skill:
                   | 6 | vm-control-libvirt-spice | ~40-50 min | libvirt domain (cloud-init, qemu-guest-agent) + 9 checks |
                   | 7 | nested-deployment-chain | ~40 min | socket-passthrough nested pods + 9 cross-hop checks |
 
-                  **Total wall-clock for a fresh `charly check run default`**: typically
+                  **Total wall-clock for a fresh `charly check run verb-benchmark`**: typically
                   5-7 hours on dev-class hardware. Set expectations accordingly — this
                   is not a quick smoke. For a fast canary that exercises the loader +
                   scoring paths end-to-end without real AI work, run

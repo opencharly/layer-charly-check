@@ -39,67 +39,72 @@ or, when the bed carries an `iterate:` block, drives an AI runner through
 plateau-bounded iterations instead. Mode is explicit in the verb; there is no
 autodetect. Full detail: `references/beds-and-r10.md`.
 
-## MODE DISCIPLINE — `check live` is VERIFY-ONLY, never an R10 gate (R1 2026-09-07)
+## DESIGN §16.7 puts a candy's checks on its `on:`; the tool runs beds
 
-**`charly check live <name>` runs in verify-only mode: every MUTATING `run:` step
-(install, session-create, launch, delete, config writes) is SKIPPED by design**
-(`verify_checks.go` threads `in.VerifyOnly`; the live path sets it; the log prints
-`skipped — verify-only mode (mutating step)`). A live check proves the CURRENT
-state of a running deployment - it CANNOT create the state its check steps
-depend on. A `vnc:` session instrument whose bracket is a
-`session-create` run step will therefore fail EVERY downstream find/assert step
-with a message that no session exists and a `session-create` step must run first.
+D-CHK-1..3: a candy's `on:` names the deployments its checks run on, `charly check run <candy>` generates a check
+instance `check-<entry>` per entry, realizes, checks and removes it, `check-` is a reserved name prefix, and no
+repository writes a deployment for its checks alone. The tool implements the declaration only:
 
-**The R10 gate is ALWAYS `charly check run <bed>`** (build -> check image -> deploy
--> check live -> fresh update -> teardown on a `disposable: true` deploy), where
-mutating steps EXECUTE in order. NEVER substitute `charly check live` for the R10
-gate "to save time" against a still-up deployment: verify-only output with skipped
-mutating steps is NOT evidence of the instrument/session path and must never be
-pasted as a gate. If a worker picks a mode other than `check run` for an R10
-proof, that is an R1 violation: STOP, read the mode semantics above, re-run the
-full mode. (Measured: a `check live` substitution produced 26 skipped mutating
-steps + 43 downstream failures where the full `check run` had reached 6/7 steps
-green incl. every mutating install.)
+| §16.7 | In the tool |
+|---|---|
+| `on:` on a candy, a box and a `check:` step; a `candy:` pipeline stage | the contract schema declares them; nothing reads them |
+| `charly check run <candy>` | not implemented: `check run` takes a bed, an `iterate:` entity or a `check-roster`, and answers a candy name with `no entity` |
+| an `on:` entry names a node charly creates (D-VAL-20) | not checked: `node: no-such-node` loads |
+| `check-` is reserved (D-NAME-2) | not checked: a top-level `check-*` name loads |
+| `charly migrate` turns `check-*` deployments into `on:` entries | not implemented |
 
-### Host orchestration in a bed — author it in the bed's own `check:` step
+So an `on:` entry runs nothing. The checks that run are those of `charly check box`, `check live` and `check run` on
+hand-written `disposable: true` beds, which this skill describes. A new check is never a new hand-written bed: the work
+that needs one implements D-CHK first, producer-first (umbrella `AGENTS.md` C3, `/charly-internals:design`), and writes
+the check on its candy's `on:`.
 
-A bed sometimes has to mutate the HOST (build a VM, bake a disk, push an image).
-Author that in the bed's OWN `check:` step with `context: [runtime]`:
+## MODE DISCIPLINE — `check live` is VERIFY-ONLY, never an R10 gate
 
-- **A bed's own `run:` step is verify-only (skipped)** — so the mutation cannot
-  live in the bed's `plan:` as a `run:`.
-- **The bed's `check:` step IS where the active binary is available.** The runner
-  executes a bed's `check:` step on the VENUE (a `host: local` bed → the host),
-  and the RUNTIME check-var resolver stamps `${CHARLY_BIN}` with the active binary
-  (the check-var-resolver contract — `sdk/kit` `NewRuntimeCheckVarResolver` /
-  `StampCharlyBin`, whose own doc names the check runtime AND the local deploy's
-  `--verify` plan run). So `${CHARLY_BIN}` drives the binary under test, not a
-  stale PATH selection. This is the ONE place to author host orchestration.
+**`charly check live <name>` skips every `run:` and `agent-run:` step** (`skipped — verify-only mode (mutating
+step)`). It proves the CURRENT state of a running deployment and cannot create the state its checks depend on: a `vnc:`
+step that needs a session an earlier `run:` step creates fails.
+
+**The R10 gate is `charly check run <bed>`** (build -> check box -> deploy -> check live -> fresh update -> teardown on a
+`disposable: true` deploy). Its live stage executes the bed's OWN `run:` steps, in authored order between its checks
+(`check live --bed-actions`, refused on a deployment that is not `disposable: true`). The `run:` steps of the box and of
+the candies, those the bed adds with `add_candy:` included, stay skipped: the build and the deploy applied that install
+timeline. Never substitute `charly check live` for the gate against a still-up deployment.
+
+### Host orchestration in a bed — the bed's own `run:` step
+
+A bed that mutates the HOST (builds a VM, bakes a disk, pushes an image) authors that as its OWN `run:` step with
+`context: [runtime]`, and a `check:` step asserts what it left behind:
+
+- **The live stage runs it, `deploy add` does not**, and `charly check live` skips it.
+- **`${CHARLY_BIN}` is the active binary** in the step, so it drives the build under test, not a PATH selection.
 
   ```yaml
-  # a host: local bed whose check: step drives the host through the active binary
+  # a host: local bed whose run: step drives the host through the active binary
   my-produce-bed:
-    local: { from: my-app, host: local, disposable: true }
-    plan:
-      - check: build + bake a VM and push its containerDisk
-        id: produce
-        context: [runtime]
-        timeout: 3600s   # REQUIRED for a long step (see below)
-        command:
-          command: |
-            set -eu
-            ${CHARLY_BIN} vm create my-base-vm --domain my-produce
-            ${CHARLY_BIN} vm bake my-base-vm --from-snapshot golden --domain my-produce --container-disk --push localhost:5099/img:1
-          in_container: false
+      local:
+          from: my-app
+          host: local
+          disposable: true
+          plan:
+              - run: build and bake a VM and push its containerDisk
+                id: produce
+                context: [runtime]
+                timeout: 3600s   # REQUIRED for a long step (see below)
+                command:
+                    command: |
+                        set -eu
+                        ${CHARLY_BIN} vm create my-base-vm --domain my-produce
+                        ${CHARLY_BIN} vm bake my-base-vm --from-snapshot golden --domain my-produce --container-disk --push localhost:5099/img:1
+                    in_container: false
   ```
 
 - **`timeout:` is MANDATORY for any step longer than the never-hang ceiling
   (~120s).** A host-orchestration step (a VM build/bake) far exceeds it; without
   an explicit `timeout:` the probe is killed mid-run (`probe killed by never-hang
   ceiling`) and the bed fails. Set it generously (e.g. `3600s`).
-- **The step runs at BOTH `deploy-add` AND `check-live`, so it MUST be
-  idempotent** (reuse a running registry, capture a golden only once, tolerate a
-  pre-existing domain). Guard each sub-action on its own precondition.
+- **A bed with a fresh-rebuild re-verify runs the step again** (`check-live-rebuild`), so it MUST be idempotent
+  (reuse a running registry, capture a golden only once, tolerate a pre-existing domain). Guard each sub-action on its
+  own precondition.
 - **`timeout:` is a hard CAP; `eventually:` is the RETRY MATCHER — a probe that must POLL needs the
   second, and the first alone turns a slow service into a "defect".** Measured on the Strata family's
   GPU bed (`opencharly/opencharly#1174`): a single-shot `/health` probe against a server whose first
@@ -183,7 +188,8 @@ where the artifact is absent.
 ## The core check box — one per distro, composed from `distro-core`
 
 *Every distro repository has exactly one core check box, `check-<distro>-core`, and all five run the same checks: the
-`distro-core` candy in this repo (`candy/distro-core`).*
+`distro-core` candy in this repo (`candy/distro-core`). These boxes are hand-written beds, the shape §16.7 retires
+(its checks belong on `distro-core`'s `on:`). They are the distro gate that runs; no other hand-written bed is added.*
 
 - **The box writes no plan of its own.** It is a `disposable: true` VM built from the distro's VM recipe.
   Its `add_candy:` is `distro-core` at its release tag, plus `plugin-deploy-vm`. The VM deploy substrate must be in the
