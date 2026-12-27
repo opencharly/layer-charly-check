@@ -46,8 +46,12 @@ disposable bed, an `iterate:` entity, an `agent-check:` step, or the `ai.opencha
    `references/bed-authoring.md`).
 3. **Validate**: `charly box validate` (schema, context and variable consistency, id uniqueness);
    `charly box inspect <image>` prints the merged check structure.
-4. **Pick the gate for the change class** (`references/change-class-gate.md`), then run it in full.
-5. **Read the verdict**: the exit code first (`references/change-class-gate.md`, "Exit codes"), then
+4. **Pick the gate for the change class** (`gate-matrix.md` of `/charly-internals:git-workflow`) and the bed
+   that exercises the change (`references/check-modes.md`, "Which verb/bed proves what"), then run it in full.
+   For Go code of charly, three things come before the bed, seen from the umbrella's root: `go test ./...` and
+   `go vet ./...` pass in the module, `charly/charly`; the binary is built from your tree
+   (`/charly-internals:bed-runs`); and `./charly/bin/charly version` prints that build's CalVer, not `unknown` (C10).
+5. **Read the verdict**: the exit code first (`references/exit-codes.md`), then
    `.check/<bed>/<calver>/summary.yml`. Done when the gate passed with zero warnings and no declared check skipped.
 
 ## When it goes wrong
@@ -73,7 +77,7 @@ disposable bed, an `iterate:` entity, an `agent-check:` step, or the `ai.opencha
 | `references/live-probe-verbs.md`, `references/live-probe-mcp-artifacts.md` | step 2, a live-container verb or an artifact modifier |
 | `references/cross-deployment-probing.md` | step 2, a step on another deployment; the image preflight |
 | `references/authoring-gotchas.md`, `references/image-user-gotchas.md`, `references/harness-gotchas.md` | a probe that misbehaves |
-| `references/change-class-gate.md` | steps 4 and 5 |
+| `references/exit-codes.md` | step 5; a VM bed that fails on a locked snapshot or a missing libvirt |
 | `references/beds-and-r10.md` | rule 7 and before claiming a runtime tier |
 | `references/check-run-sequence.md`, `references/test-beds.md` | before running or reading a bed |
 | `references/core-check-box.md` | a distro's core check box or `distro-core` |
